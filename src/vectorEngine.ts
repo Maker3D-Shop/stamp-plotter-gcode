@@ -747,10 +747,23 @@ export function generateCompletePlotterOutput(
   if (config.penMode === 'z_axis') {
     lines.push('M104 S0 ; Garante bico desligado');
     lines.push('M140 S0 ; Garante mesa desligada');
-    lines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin} ; Sobe caneta para altura segura`);
+    if (config.autoHomeBeforePlot && config.homeMode !== 'NONE') {
+      lines.push('; --- Sequencia de Homing Inicial (Bambu Lab A1 / Plotter) ---');
+      lines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin} ; Sobe eixo Z antes do Homing para proteger a caneta`);
+      if (config.homeMode === 'G28_SAFE_Z') {
+        lines.push('G28 X Y ; Faz Homing de X e Y primeiro');
+        lines.push('G28 Z ; Faz Homing do eixo Z');
+      } else {
+        lines.push('G28 X Y ; Faz Homing apenas de X e Y (mantem Z calibrado na caneta)');
+      }
+    }
+    lines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin} ; Sobe caneta para altura segura (${config.zSafeTravelMm.toFixed(2)}mm)`);
   } else {
     lines.push(`${config.servoCmdUp} ; Levanta caneta (Servo)`);
     lines.push(`G4 P${(config.dwellMs / 1000).toFixed(2)}`);
+    if (config.autoHomeBeforePlot && config.homeMode !== 'NONE') {
+      lines.push('G28 X Y ; Homing X e Y');
+    }
   }
 
   lines.push(`G0 X${originX.toFixed(3)} Y${originY.toFixed(3)} F${config.feedrateTravelMmMin} ; Vai para origem do carimbo`);
@@ -850,6 +863,10 @@ export function generateCompletePlotterOutput(
   if (config.penMode === 'z_axis') {
     dryLines.push('M104 S0');
     dryLines.push('M140 S0');
+    if (config.autoHomeBeforePlot && config.homeMode !== 'NONE') {
+      dryLines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin}`);
+      dryLines.push(config.homeMode === 'G28_SAFE_Z' ? 'G28 X Y\nG28 Z' : 'G28 X Y');
+    }
     dryLines.push(`G0 Z${config.zPenUpMm.toFixed(2)} F${config.feedrateZMmMin} ; Caneta levantada o tempo todo`);
   } else {
     dryLines.push(`${config.servoCmdUp} ; Caneta levantada o tempo todo`);

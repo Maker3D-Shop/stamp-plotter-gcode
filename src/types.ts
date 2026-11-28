@@ -33,6 +33,8 @@ export interface PlotterConfig {
   bedWidthMm: number;
   bedHeightMm: number;
   penMode: 'z_axis' | 'servo_m3';
+  autoHomeBeforePlot: boolean;
+  homeMode: 'G28_SAFE_Z' | 'G28_XY_ONLY' | 'NONE';
   zPenUpMm: number;
   zPenDownMm: number;
   zSafeTravelMm: number;

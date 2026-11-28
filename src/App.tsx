@@ -16,6 +16,7 @@ import {
 import { PlotterCanvas } from './components/PlotterCanvas';
 import { CatalogDrawer, ProcessedVisto } from './components/CatalogDrawer';
 import { DirectSendModal } from './components/DirectSendModal';
+import { MiniPlateMap } from './components/MiniPlateMap';
 import { buildBambuGcode3mf } from './bambuSender';
 import {
   Download,
@@ -79,6 +80,8 @@ export function App() {
     bedWidthMm: defaultPreset.area_util_mm.x,
     bedHeightMm: defaultPreset.area_util_mm.y,
     penMode: 'z_axis',
+    autoHomeBeforePlot: true,
+    homeMode: 'G28_SAFE_Z',
     zPenUpMm: defaultPreset.z_pen_up_mm ?? 5.0,
     zPenDownMm: defaultPreset.z_pen_down_mm ?? 0.0,
     zSafeTravelMm: defaultPreset.z_safe_travel_mm ?? 12.0,
@@ -532,6 +535,18 @@ export function App() {
                         />
                       </div>
                     </div>
+
+                    {/* Mini Visualizador Interativo da Placa (Bambu Lab A1 256x256mm) */}
+                    <MiniPlateMap
+                      stamps={stamps}
+                      selectedStampId={selectedStamp.id}
+                      config={config}
+                      segments={result.segments}
+                      onMoveSelectedStamp={(newX, newY) =>
+                        updateSelectedStamp({ xMm: newX, yMm: newY })
+                      }
+                      onSelectStamp={(id) => setSelectedStampId(id)}
+                    />
                   </>
                 )}
 
@@ -828,58 +843,224 @@ export function App() {
                   </div>
                 </div>
 
+                {/* Homing Sequence Control for Bambu Lab A1 */}
+                <div className="bg-slate-950/80 border border-sky-500/30 rounded-xl p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-sky-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={config.autoHomeBeforePlot}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            autoHomeBeforePlot: e.target.checked,
+                          }))
+                        }
+                        className="accent-sky-500 w-4 h-4"
+                      />
+                      <span>
+                        Fazer Homing (<code>G28</code>) na Bambu Lab A1 antes de iniciar a plotagem
+                      </span>
+                    </label>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300">
+                      Proteção de Caneta Ativa
+                    </span>
+                  </div>
+
+                  {config.autoHomeBeforePlot && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((prev) => ({ ...prev, homeMode: 'G28_SAFE_Z' }))
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition ${
+                          config.homeMode === 'G28_SAFE_Z'
+                            ? 'bg-sky-500/20 border-sky-500 text-white font-semibold'
+                            : 'bg-slate-900 border-slate-800 text-slate-400'
+                        }`}
+                      >
+                        <div className="font-mono text-sky-300">G0 Z{config.zSafeTravelMm} → G28 X Y → G28 Z</div>
+                        <div className="text-[10px] opacity-80">
+                          Homing completo (sobe Z, alinha X/Y e zera Z antes de ir para o carimbo)
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((prev) => ({ ...prev, homeMode: 'G28_XY_ONLY' }))
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition ${
+                          config.homeMode === 'G28_XY_ONLY'
+                            ? 'bg-sky-500/20 border-sky-500 text-white font-semibold'
+                            : 'bg-slate-900 border-slate-800 text-slate-400'
+                        }`}
+                      >
+                        <div className="font-mono text-amber-300">G0 Z{config.zSafeTravelMm} → G28 X Y (Sem Z)</div>
+                        <div className="text-[10px] opacity-80">
+                          Homing apenas em X/Y (mantém o zero atual da ponta da caneta no eixo Z)
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {config.penMode === 'z_axis' ? (
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
-                        Z Caneta Alta (mm)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={config.zPenUpMm}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            zPenUpMm: Number(e.target.value),
-                          }))
-                        }
-                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
-                      />
+                  <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                        Controle de Altura Variável da Caneta (Eixo Z — Passo 0.05 mm)
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        Δ Curso: {(config.zPenUpMm - config.zPenDownMm).toFixed(2)} mm
+                      </span>
                     </div>
-                    <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
-                        Z Caneta Papel (mm)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={config.zPenDownMm}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            zPenDownMm: Number(e.target.value),
-                          }))
-                        }
-                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
-                      />
+
+                    {/* Z Caneta Papel (Riscando) */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300 font-medium">
+                          1. Altura da Caneta Riscando no Papel (<code>G1 Z</code>):
+                        </span>
+                        <span className="font-mono font-bold text-emerald-400">
+                          {config.zPenDownMm.toFixed(2)} mm
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              zPenDownMm: Number((prev.zPenDownMm - 0.1).toFixed(2)),
+                            }))
+                          }
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-mono text-slate-200 border border-slate-700"
+                          title="Baixar caneta -0.10 mm (mais pressão)"
+                        >
+                          -0.10
+                        </button>
+                        <input
+                          type="range"
+                          min="-3.0"
+                          max="15.0"
+                          step="0.05"
+                          value={config.zPenDownMm}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              zPenDownMm: Number(e.target.value),
+                            }))
+                          }
+                          className="flex-1 accent-emerald-500 cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              zPenDownMm: Number((prev.zPenDownMm + 0.1).toFixed(2)),
+                            }))
+                          }
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-mono text-slate-200 border border-slate-700"
+                          title="Subir caneta +0.10 mm (menos pressão / caderno alto)"
+                        >
+                          +0.10
+                        </button>
+                        <input
+                          type="number"
+                          step="0.05"
+                          value={config.zPenDownMm}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              zPenDownMm: Number(e.target.value),
+                            }))
+                          }
+                          className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white text-right"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
-                        Z Viagem Segura (mm)
-                      </label>
-                      <input
-                        type="number"
-                        step="1"
-                        value={config.zSafeTravelMm}
-                        onChange={(e) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            zSafeTravelMm: Number(e.target.value),
-                          }))
-                        }
-                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
-                      />
+
+                    {/* Z Caneta Levantada entre Traços */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300 font-medium">
+                          2. Altura da Caneta Levantada entre Letras (<code>G0 Z</code>):
+                        </span>
+                        <span className="font-mono font-bold text-sky-400">
+                          {config.zPenUpMm.toFixed(2)} mm
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min="0.5"
+                          max="25.0"
+                          step="0.25"
+                          value={config.zPenUpMm}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              zPenUpMm: Number(e.target.value),
+                            }))
+                          }
+                          className="flex-1 accent-sky-500 cursor-pointer"
+                        />
+                        <input
+                          type="number"
+                          step="0.25"
+                          value={config.zPenUpMm}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              zPenUpMm: Number(e.target.value),
+                            }))
+                          }
+                          className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white text-right"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Z Viagem Segura Inicial/Final e Homing */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300 font-medium">
+                          3. Altura de Viagem Segura / Homing (<code>Z Safe</code>):
+                        </span>
+                        <span className="font-mono font-bold text-amber-400">
+                          {config.zSafeTravelMm.toFixed(2)} mm
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min="2.0"
+                          max="40.0"
+                          step="0.5"
+                          value={config.zSafeTravelMm}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              zSafeTravelMm: Number(e.target.value),
+                            }))
+                          }
+                          className="flex-1 accent-amber-500 cursor-pointer"
+                        />
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={config.zSafeTravelMm}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              zSafeTravelMm: Number(e.target.value),
+                            }))
+                          }
+                          className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white text-right"
+                        />
+                      </div>
                     </div>
                   </div>
                 ) : (
