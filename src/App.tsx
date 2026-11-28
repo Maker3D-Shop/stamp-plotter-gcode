@@ -15,6 +15,8 @@ import {
 } from './vectorEngine';
 import { PlotterCanvas } from './components/PlotterCanvas';
 import { CatalogDrawer, ProcessedVisto } from './components/CatalogDrawer';
+import { DirectSendModal } from './components/DirectSendModal';
+import { buildBambuGcode3mf } from './bambuSender';
 import {
   Download,
   FileCode,
@@ -30,7 +32,8 @@ import {
   BookOpen,
   ShieldCheck,
   Sparkles,
-  RotateCcw,
+  Send,
+  Package,
 } from 'lucide-react';
 
 const PAPER_PRESETS = [
@@ -45,6 +48,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<'plotter' | 'catalog'>('plotter');
   const [showTravelG0, setShowTravelG0] = useState<boolean>(true);
   const [copiedGcode, setCopiedGcode] = useState<boolean>(false);
+  const [isDirectSendOpen, setIsDirectSendOpen] = useState<boolean>(false);
 
   // Default stamp: Golden Reference 07 OUT. 2026 at X=50, Y=50
   const [stamps, setStamps] = useState<StampInstance[]>([
@@ -289,6 +293,15 @@ export function App() {
 
           {/* Navigation Tabs & Quick Golden Preset */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setIsDirectSendOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-lg transition"
+              title="Enviar direto para a Bambu Lab A1 via Wi-Fi LAN, pacote .gcode.3mf ou USB Web Serial"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Enviar p/ Bambu Lab A1
+            </button>
+
             <button
               onClick={() => handleApplyMachinePreset('bambu_a1_z_pen')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
@@ -1013,11 +1026,52 @@ export function App() {
                 </div>
               </section>
 
-              {/* 4. Export Buttons */}
+              {/* 4. Export & Direct Send Buttons */}
               <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
-                  4. Exportação Direta (Plotter 2D)
-                </h2>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                    4. Envio Direto (Bambu Lab A1) & Exportação
+                  </h2>
+                  <span className="text-[11px] font-mono text-sky-400">
+                    Wi-Fi LAN / .gcode.3mf / USB
+                  </span>
+                </div>
+
+                {/* Primary Direct Send + Native Bambu .gcode.3mf Row */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setIsDirectSendOpen(true)}
+                    className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-lg transition"
+                  >
+                    <Send className="w-4 h-4" />
+                    Enviar Direto p/ Impressora
+                  </button>
+
+                  <button
+                    onClick={async () => {
+                      const blob = await buildBambuGcode3mf(
+                        result.gcode,
+                        result.segments,
+                        `carimbo_${fileSlug}`,
+                        result.stats.estimatedTimeSec
+                      );
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `carimbo_${fileSlug}.gcode.3mf`;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/40 text-xs font-semibold transition"
+                    title="Gera o container .gcode.3mf nativo da Bambu Lab A1 com miniatura e MD5"
+                  >
+                    <Package className="w-4 h-4" />
+                    Baixar .gcode.3mf (Bambu A1)
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     onClick={() =>
@@ -1174,6 +1228,15 @@ export function App() {
           </div>
         )}
       </main>
+
+      {result && (
+        <DirectSendModal
+          isOpen={isDirectSendOpen}
+          onClose={() => setIsDirectSendOpen(false)}
+          result={result}
+          fileSlug={fileSlug}
+        />
+      )}
     </div>
   );
 }
