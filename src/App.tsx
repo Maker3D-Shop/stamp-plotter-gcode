@@ -1,0 +1,1180 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import spec from '../data/stamp_geometry_spec.json';
+import vistosData from '../data/vistos_processados.json';
+import {
+  GCodeResult,
+  HatchMode,
+  MoleculePassMode,
+  PlotterConfig,
+  StampInstance,
+} from './types';
+import {
+  generateCompletePlotterOutput,
+  LoadedFonts,
+  loadLocalFonts,
+} from './vectorEngine';
+import { PlotterCanvas } from './components/PlotterCanvas';
+import { CatalogDrawer, ProcessedVisto } from './components/CatalogDrawer';
+import {
+  Download,
+  FileCode,
+  FileImage,
+  Frame,
+  Copy,
+  Check,
+  Plus,
+  Trash2,
+  Layers,
+  Sliders,
+  Calendar,
+  BookOpen,
+  ShieldCheck,
+  Sparkles,
+  RotateCcw,
+} from 'lucide-react';
+
+const PAPER_PRESETS = [
+  { id: '256x256', label: 'Mesa 256×256 mm (Bambu Lab A1 — Padrão)', w: 256, h: 256 },
+  { id: '220x220', label: 'Mesa 220×220 mm (Ender / Marlin / Golden)', w: 220, h: 220 },
+  { id: '210x297', label: 'Folha A4 210×297 mm (Caderno / GRBL)', w: 210, h: 297 },
+];
+
+export function App() {
+  const [fonts, setFonts] = useState<LoadedFonts | null>(null);
+  const [fontError, setFontError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'plotter' | 'catalog'>('plotter');
+  const [showTravelG0, setShowTravelG0] = useState<boolean>(true);
+  const [copiedGcode, setCopiedGcode] = useState<boolean>(false);
+
+  // Default stamp: Golden Reference 07 OUT. 2026 at X=50, Y=50
+  const [stamps, setStamps] = useState<StampInstance[]>([
+    {
+      id: '1',
+      label: 'Visto #08 (Golden Reference)',
+      xMm: 50.0,
+      yMm: 50.0,
+      rotationDeg: 0,
+      dezenaDia: '0',
+      unidadeDia: '7',
+      mes: 'OUT.',
+      ano: '2026',
+      enabled: true,
+      turma: null,
+      capitulo: 'Ref. Limpa',
+    },
+  ]);
+
+  const [selectedStampId, setSelectedStampId] = useState<string>('1');
+
+  // Default machine: Bambu Lab A1 (256x256mm) from stamp_geometry_spec.json
+  const defaultPreset =
+    spec.presets_maquinas_plotter.find((p) => p.id === 'bambu_a1_z_pen') ||
+    spec.presets_maquinas_plotter[1];
+  const [config, setConfig] = useState<PlotterConfig>({
+    presetId: defaultPreset.id,
+    bedWidthMm: defaultPreset.area_util_mm.x,
+    bedHeightMm: defaultPreset.area_util_mm.y,
+    penMode: 'z_axis',
+    zPenUpMm: defaultPreset.z_pen_up_mm ?? 5.0,
+    zPenDownMm: defaultPreset.z_pen_down_mm ?? 0.0,
+    zSafeTravelMm: defaultPreset.z_safe_travel_mm ?? 12.0,
+    servoCmdUp: 'M3 S0',
+    servoCmdDown: 'M3 S90',
+    dwellMs: 150,
+    feedrateDrawMmMin: defaultPreset.feedrate_desenho_mm_min,
+    feedrateTravelMmMin: defaultPreset.feedrate_viagem_mm_min,
+    feedrateZMmMin: defaultPreset.feedrate_z_mm_min ?? 600,
+    penOffsetXMm: 0.0,
+    penOffsetYMm: 0.0,
+    globalScalePct: 100,
+    hatchMode: 'contorno_mais_hatch',
+    hatchSpacingMm: spec.parametros_hatch_padrao.espacamento_mm,
+    hatchAngleDeg: spec.parametros_hatch_padrao.angulo_graus,
+    bezierToleranceMm: spec.parametros_hatch_padrao.tolerancia_curva_bezier_mm,
+    moleculePassMode: 'single',
+    optimizeNearestNeighbor: true,
+  });
+
+  useEffect(() => {
+    loadLocalFonts()
+      .then((loaded) => setFonts(loaded))
+      .catch((err) => setFontError(String(err)));
+  }, []);
+
+  const selectedStamp = useMemo(
+    () => stamps.find((s) => s.id === selectedStampId) || stamps[0],
+    [stamps, selectedStampId]
+  );
+
+  const updateSelectedStamp = (patch: Partial<StampInstance>) => {
+    if (!selectedStamp) return;
+    setStamps((prev) =>
+      prev.map((s) => (s.id === selectedStamp.id ? { ...s, ...patch } : s))
+    );
+  };
+
+  const handleApplyMachinePreset = (presetId: string) => {
+    const found = spec.presets_maquinas_plotter.find((p) => p.id === presetId);
+    if (!found) return;
+    setConfig((prev) => ({
+      ...prev,
+      presetId: found.id,
+      bedWidthMm: found.area_util_mm.x,
+      bedHeightMm: found.area_util_mm.y,
+      penMode: found.modo_caneta === 'servo_m3' ? 'servo_m3' : 'z_axis',
+      zPenUpMm: found.z_pen_up_mm ?? prev.zPenUpMm,
+      zPenDownMm: found.z_pen_down_mm ?? prev.zPenDownMm,
+      zSafeTravelMm: found.z_safe_travel_mm ?? prev.zSafeTravelMm,
+      servoCmdUp: found.servo_cmd_up ?? prev.servoCmdUp,
+      servoCmdDown: found.servo_cmd_down ?? prev.servoCmdDown,
+      dwellMs: found.dwell_ms ?? prev.dwellMs,
+      feedrateDrawMmMin: found.feedrate_desenho_mm_min,
+      feedrateTravelMmMin: found.feedrate_viagem_mm_min,
+      feedrateZMmMin: found.feedrate_z_mm_min ?? prev.feedrateZMmMin,
+    }));
+  };
+
+  // Load a single visto from the catalog
+  const handleLoadSingleVisto = (v: ProcessedVisto, useSheetPos: boolean) => {
+    const dStr = v.dia.padStart(2, '0');
+    const newStamp: StampInstance = {
+      id: String(Date.now()),
+      label: `Visto #${String(v.id).padStart(2, '0')} (${v.data_completa})`,
+      xMm: useSheetPos ? v.posicao_estimada_folha_mm.x_mm : 50.0,
+      yMm: useSheetPos ? v.posicao_estimada_folha_mm.y_mm : 50.0,
+      rotationDeg: 0,
+      dezenaDia: dStr[0],
+      unidadeDia: dStr[1],
+      mes: v.mes,
+      ano: v.ano,
+      enabled: true,
+      turma: v.turma_caderno,
+      capitulo: v.anotacao_capitulo,
+    };
+    if (useSheetPos) {
+      setConfig((prev) => ({ ...prev, bedWidthMm: 210, bedHeightMm: 297 }));
+    }
+    setStamps([newStamp]);
+    setSelectedStampId(newStamp.id);
+    setActiveTab('plotter');
+  };
+
+  // Import all 12 vistos batch from the catalog
+  const handleImportAll12Vistos = () => {
+    const vistos = vistosData.vistos as ProcessedVisto[];
+    const batch: StampInstance[] = vistos.map((v) => {
+      const dStr = v.dia.padStart(2, '0');
+      // Convert sheet Y (top-down in photo) to plotter Y (bottom-up on A4 297mm)
+      const yPlotter = Number((297 - v.posicao_estimada_folha_mm.y_mm - 15.05).toFixed(1));
+      return {
+        id: `visto_${v.id}`,
+        label: `#${String(v.id).padStart(2, '0')} ${v.data_completa}`,
+        xMm: v.posicao_estimada_folha_mm.x_mm,
+        yMm: Math.max(5, yPlotter),
+        rotationDeg: 0,
+        dezenaDia: dStr[0],
+        unidadeDia: dStr[1],
+        mes: v.mes,
+        ano: v.ano,
+        enabled: true,
+        turma: v.turma_caderno,
+        capitulo: v.anotacao_capitulo,
+      };
+    });
+    setConfig((prev) => ({ ...prev, bedWidthMm: 210, bedHeightMm: 297 }));
+    setStamps(batch);
+    setSelectedStampId(batch[0].id);
+    setActiveTab('plotter');
+  };
+
+  // Reset to Golden Reference 07 OUT. 2026 (X=50, Y=50)
+  const handleResetGolden = () => {
+    const golden: StampInstance = {
+      id: 'golden_08',
+      label: 'Visto #08 (Golden 07 OUT. 2026)',
+      xMm: 50.0,
+      yMm: 50.0,
+      rotationDeg: 0,
+      dezenaDia: '0',
+      unidadeDia: '7',
+      mes: 'OUT.',
+      ano: '2026',
+      enabled: true,
+      turma: null,
+      capitulo: 'Ref. Limpa',
+    };
+    handleApplyMachinePreset('printer_3d_z_pen');
+    setConfig((prev) => ({
+      ...prev,
+      hatchMode: 'contorno_mais_hatch',
+      hatchSpacingMm: 0.25,
+      hatchAngleDeg: 45,
+      bezierToleranceMm: 0.04,
+      moleculePassMode: 'single',
+      globalScalePct: 100,
+      penOffsetXMm: 0,
+      penOffsetYMm: 0,
+      optimizeNearestNeighbor: true,
+    }));
+    setStamps([golden]);
+    setSelectedStampId(golden.id);
+    setActiveTab('plotter');
+  };
+
+  // Generate G-code, dry-run, SVG, and stats reactively
+  const result: GCodeResult | null = useMemo(() => {
+    if (!fonts) return null;
+    return generateCompletePlotterOutput(fonts, stamps, config);
+  }, [fonts, stamps, config]);
+
+  // Download helper
+  const downloadFile = (content: string, filename: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const fileSlug = useMemo(() => {
+    const active = stamps.filter((s) => s.enabled);
+    if (active.length === 1) {
+      const s = active[0];
+      return `${s.dezenaDia}${s.unidadeDia}_${s.mes.replace('.', '')}_${s.ano}`;
+    }
+    return `lote_${active.length}_vistos`;
+  }, [stamps]);
+
+  if (fontError) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-red-400 flex items-center justify-center p-6">
+        <div className="bg-slate-900 border border-red-800 rounded-xl p-6 max-w-lg space-y-2">
+          <h1 className="text-lg font-bold text-white">Erro ao carregar fontes locais (.ttf)</h1>
+          <p className="text-sm">{fontError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {/* Top Header */}
+      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-30">
+        <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-black text-white shadow">
+              SP
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold tracking-tight text-white">
+                  StampPlotter G-Code
+                </h1>
+                <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  1:1 Calibrado (29.0 × 15.05 mm)
+                </span>
+                <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                  Bambu Lab A1 (256×256 mm)
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Plotter 2D para Bambu Lab A1 (Caneta no Eixo Z) • Carimbo Profª Maisa (Molécula de Serotonina + Data Dinâmica)
+              </p>
+            </div>
+          </div>
+
+          {/* Navigation Tabs & Quick Golden Preset */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => handleApplyMachinePreset('bambu_a1_z_pen')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                config.presetId === 'bambu_a1_z_pen'
+                  ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                  : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+              }`}
+              title="Ativar Preset Bambu Lab A1 (Mesa 256×256 mm, Z Seguro 12 mm, Desenho 1500 mm/min, Viagem 4000 mm/min)"
+            >
+              Bambu Lab A1 (256mm)
+            </button>
+
+            <button
+              onClick={handleResetGolden}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-semibold transition"
+              title="Restaurar configuração exata do Arquivo Golden (07 OUT. 2026 em X=50, Y=50)"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Preset Golden (07 OUT. 2026)
+            </button>
+
+            <div className="flex bg-slate-950 p-1 rounded-lg border border-slate-800">
+              <button
+                onClick={() => setActiveTab('plotter')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                  activeTab === 'plotter'
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                Estúdio Plotter & Simulador
+              </button>
+              <button
+                onClick={() => setActiveTab('catalog')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                  activeTab === 'catalog'
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                Catálogo dos 12 Vistos Processados
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 py-5">
+        {!fonts || !result ? (
+          <div className="h-96 flex items-center justify-center text-slate-400 text-sm">
+            Carregando motor vetorial e fontes locais (DejaVuSans-Bold, NotoSans-SemiBold, LiberationSansNarrow-Bold)...
+          </div>
+        ) : activeTab === 'catalog' ? (
+          <CatalogDrawer
+            onLoadSingleVisto={handleLoadSingleVisto}
+            onImportAllBatch={handleImportAll12Vistos}
+          />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* LEFT COLUMN: Controls (5 cols on lg) */}
+            <div className="lg:col-span-5 space-y-4">
+              {/* 1. Dynamic Date & Stamp Editor */}
+              <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5" />
+                    1. Montagem da Data & Posição (1:1)
+                  </h2>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    Fonte: LiberationSansNarrow-Bold
+                  </span>
+                </div>
+
+                {selectedStamp && (
+                  <>
+                    {/* Quick Day 01..31 selector + Individual 4 Slots */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Dia Rápido
+                        </label>
+                        <select
+                          value={`${selectedStamp.dezenaDia}${selectedStamp.unidadeDia}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            updateSelectedStamp({
+                              dezenaDia: val[0],
+                              unidadeDia: val[1],
+                            });
+                          }}
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                        >
+                          {Array.from({ length: 31 }, (_, i) =>
+                            String(i + 1).padStart(2, '0')
+                          ).map((d) => (
+                            <option key={d} value={d}>
+                              Dia {d}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Dezena (X=3.85)
+                        </label>
+                        <select
+                          value={selectedStamp.dezenaDia}
+                          onChange={(e) =>
+                            updateSelectedStamp({ dezenaDia: e.target.value })
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                        >
+                          {spec.linha_data_dinamica.opcoes_digitos.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Unidade (X=7.55)
+                        </label>
+                        <select
+                          value={selectedStamp.unidadeDia}
+                          onChange={(e) =>
+                            updateSelectedStamp({ unidadeDia: e.target.value })
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                        >
+                          {spec.linha_data_dinamica.opcoes_digitos.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Mês (X=14.30)
+                        </label>
+                        <select
+                          value={selectedStamp.mes}
+                          onChange={(e) =>
+                            updateSelectedStamp({ mes: e.target.value })
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                        >
+                          {spec.linha_data_dinamica.opcoes_meses.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Ano (X=23.10)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={4}
+                          value={selectedStamp.ano}
+                          onChange={(e) =>
+                            updateSelectedStamp({ ano: e.target.value })
+                          }
+                          list="anos-padrao"
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                        />
+                        <datalist id="anos-padrao">
+                          <option value="2026" />
+                          <option value="2027" />
+                        </datalist>
+                      </div>
+                    </div>
+
+                    {/* Position X, Y and Rotation */}
+                    <div className="grid grid-cols-3 gap-2.5 pt-1">
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Posição X (mm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={selectedStamp.xMm}
+                          onChange={(e) =>
+                            updateSelectedStamp({ xMm: Number(e.target.value) })
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Posição Y (mm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={selectedStamp.yMm}
+                          onChange={(e) =>
+                            updateSelectedStamp({ yMm: Number(e.target.value) })
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Rotação (°)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={selectedStamp.rotationDeg}
+                          onChange={(e) =>
+                            updateSelectedStamp({
+                              rotationDeg: Number(e.target.value),
+                            })
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Multi-Stamp List on Sheet */}
+                <div className="pt-2 border-t border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-300">
+                      Carimbos na Folha ({stamps.filter((s) => s.enabled).length} ativos)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => {
+                          const last = stamps[stamps.length - 1];
+                          const nextId = String(Date.now());
+                          const added: StampInstance = {
+                            id: nextId,
+                            label: `Carimbo #${stamps.length + 1}`,
+                            xMm: last ? Number((last.xMm + 35).toFixed(1)) : 50,
+                            yMm: last ? last.yMm : 50,
+                            rotationDeg: 0,
+                            dezenaDia: last ? last.dezenaDia : '0',
+                            unidadeDia: last ? last.unidadeDia : '7',
+                            mes: last ? last.mes : 'OUT.',
+                            ano: last ? last.ano : '2026',
+                            enabled: true,
+                          };
+                          setStamps((prev) => [...prev, added]);
+                          setSelectedStampId(nextId);
+                        }}
+                        className="flex items-center gap-1 px-2 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Adicionar
+                      </button>
+
+                      <button
+                        onClick={handleImportAll12Vistos}
+                        className="flex items-center gap-1 px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold"
+                        title="Importar todos os 12 vistos catalogados com suas posições na folha"
+                      >
+                        <Layers className="w-3 h-3" />
+                        Importar Lote 12 Vistos
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                    {stamps.map((st, idx) => (
+                      <div
+                        key={st.id}
+                        onClick={() => setSelectedStampId(st.id)}
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition ${
+                          selectedStamp?.id === st.id
+                            ? 'bg-indigo-950/60 border-indigo-500 text-white'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={st.enabled}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              setStamps((prev) =>
+                                prev.map((item) =>
+                                  item.id === st.id
+                                    ? { ...item, enabled: e.target.checked }
+                                    : item
+                                )
+                              );
+                            }}
+                            className="accent-indigo-500"
+                          />
+                          <span className="font-mono font-semibold">
+                            #{idx + 1} • {st.dezenaDia}
+                            {st.unidadeDia} {st.mes} {st.ano}
+                          </span>
+                          {st.turma && (
+                            <span className="px-1.5 py-0.2 bg-slate-800 rounded text-[10px] text-slate-300">
+                              {st.turma}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] text-slate-400">
+                            ({st.xMm}, {st.yMm} mm)
+                          </span>
+                          {stamps.length > 1 && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setStamps((prev) =>
+                                  prev.filter((item) => item.id !== st.id)
+                                );
+                              }}
+                              className="text-slate-500 hover:text-red-400"
+                              title="Remover carimbo"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              {/* 2. Vector & Scanline Hatch Parameters */}
+              <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                  2. Motor Vetorial, Hachura (Hatch) & Molécula
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Modo de Preenchimento das Letras
+                    </label>
+                    <select
+                      value={config.hatchMode}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          hatchMode: e.target.value as HatchMode,
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    >
+                      <option value="contorno_mais_hatch">
+                        Contorno + Hatch (Padrão)
+                      </option>
+                      <option value="apenas_contorno">Apenas Contorno</option>
+                      <option value="apenas_hatch">Apenas Hatch</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Molécula de Serotonina
+                    </label>
+                    <select
+                      value={config.moleculePassMode}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          moleculePassMode: e.target.value as MoleculePassMode,
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    >
+                      <option value="single">
+                        Passada Simples Centerline (Golden)
+                      </option>
+                      <option value="double">
+                        Passada Dupla (Offset 0.25 mm)
+                      </option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Espaçamento Hatch (mm)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0.10"
+                      max="2.0"
+                      value={config.hatchSpacingMm}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          hatchSpacingMm: Math.max(0.08, Number(e.target.value)),
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Ângulo Hatch (°)
+                    </label>
+                    <input
+                      type="number"
+                      step="5"
+                      value={config.hatchAngleDeg}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          hatchAngleDeg: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Tol. Bézier (mm)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      max="0.04"
+                      value={config.bezierToleranceMm}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          bezierToleranceMm: Math.min(
+                            0.04,
+                            Math.max(0.01, Number(e.target.value))
+                          ),
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1 text-xs text-slate-300">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.optimizeNearestNeighbor}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          optimizeNearestNeighbor: e.target.checked,
+                        }))
+                      }
+                      className="accent-indigo-500"
+                    />
+                    <span>
+                      Otimizar percurso <strong>Nearest-Neighbor</strong> (inversão de polilinhas abertas)
+                    </span>
+                  </label>
+                  <span className="text-[11px] font-mono text-emerald-400">
+                    Furos: Even-Odd
+                  </span>
+                </div>
+              </section>
+
+              {/* 3. Plotter Machine & Sheet Configuration */}
+              <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                  3. Máquina Plotter, Mesa & Offsets da Caneta
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Preset de Máquina Plotter
+                    </label>
+                    <select
+                      value={config.presetId}
+                      onChange={(e) => handleApplyMachinePreset(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    >
+                      {spec.presets_maquinas_plotter.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.nome}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Tamanho da Mesa / Papel
+                    </label>
+                    <select
+                      value={`${config.bedWidthMm}x${config.bedHeightMm}`}
+                      onChange={(e) => {
+                        const [w, h] = e.target.value.split('x').map(Number);
+                        if (w && h) {
+                          setConfig((prev) => ({
+                            ...prev,
+                            bedWidthMm: w,
+                            bedHeightMm: h,
+                          }));
+                        }
+                      }}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    >
+                      {PAPER_PRESETS.map((pp) => (
+                        <option key={pp.id} value={pp.id}>
+                          {pp.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {config.penMode === 'z_axis' ? (
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Z Caneta Alta (mm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={config.zPenUpMm}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            zPenUpMm: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Z Caneta Papel (mm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={config.zPenDownMm}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            zPenDownMm: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Z Viagem Segura (mm)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        value={config.zSafeTravelMm}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            zSafeTravelMm: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Comando Servo Up
+                      </label>
+                      <input
+                        type="text"
+                        value={config.servoCmdUp}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            servoCmdUp: e.target.value,
+                          }))
+                        }
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Comando Servo Down
+                      </label>
+                      <input
+                        type="text"
+                        value={config.servoCmdDown}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            servoCmdDown: e.target.value,
+                          }))
+                        }
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Pausa Dwell (ms)
+                      </label>
+                      <input
+                        type="number"
+                        step="10"
+                        value={config.dwellMs}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            dwellMs: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Vel. Desenho (mm/min)
+                    </label>
+                    <input
+                      type="number"
+                      step="100"
+                      value={config.feedrateDrawMmMin}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          feedrateDrawMmMin: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Vel. Viagem (mm/min)
+                    </label>
+                    <input
+                      type="number"
+                      step="100"
+                      value={config.feedrateTravelMmMin}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          feedrateTravelMmMin: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Offset Caneta X/Y (mm)
+                    </label>
+                    <div className="flex gap-1">
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={config.penOffsetXMm}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            penOffsetXMm: Number(e.target.value),
+                          }))
+                        }
+                        placeholder="X"
+                        className="w-1/2 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1.5 text-xs font-mono text-white"
+                      />
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={config.penOffsetYMm}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            penOffsetYMm: Number(e.target.value),
+                          }))
+                        }
+                        placeholder="Y"
+                        className="w-1/2 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Escala Global (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="5"
+                      min="25"
+                      max="300"
+                      value={config.globalScalePct}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          globalScalePct: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {/* 4. Export Buttons */}
+              <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                  4. Exportação Direta (Plotter 2D)
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    onClick={() =>
+                      downloadFile(
+                        result.gcode,
+                        `carimbo_${fileSlug}.gcode`,
+                        'text/plain;charset=utf-8'
+                      )
+                    }
+                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md transition"
+                  >
+                    <FileCode className="w-4 h-4" />
+                    Baixar .gcode
+                  </button>
+
+                  <button
+                    onClick={() =>
+                      downloadFile(
+                        result.dryRunGcode,
+                        `dry_run_${fileSlug}.gcode`,
+                        'text/plain;charset=utf-8'
+                      )
+                    }
+                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 text-xs font-semibold transition"
+                    title="Percorre a caixa externa com a caneta levantada para testar alinhamento no papel"
+                  >
+                    <Frame className="w-4 h-4" />
+                    Dry Run (.gcode)
+                  </button>
+
+                  <button
+                    onClick={() =>
+                      downloadFile(
+                        result.svg,
+                        `carimbo_${fileSlug}_1to1.svg`,
+                        'image/svg+xml;charset=utf-8'
+                      )
+                    }
+                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition"
+                  >
+                    <FileImage className="w-4 h-4" />
+                    Baixar .svg (1:1)
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            {/* RIGHT COLUMN: Interactive Simulator + Stats + G-Code Viewer (7 cols on lg) */}
+            <div className="lg:col-span-7 space-y-4">
+              {/* Interactive 2D Plotter Canvas */}
+              <PlotterCanvas
+                segments={result.segments}
+                stamps={stamps}
+                config={config}
+                showTravelG0={showTravelG0}
+                onToggleTravelG0={() => setShowTravelG0((v) => !v)}
+              />
+
+              {/* Telemetry & Golden Validation Stats Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+                  <span className="text-[11px] text-slate-400 block">
+                    Distância de Desenho (G1)
+                  </span>
+                  <span className="text-lg font-bold font-mono text-sky-400">
+                    {result.stats.drawDistanceMm.toFixed(1)} mm
+                  </span>
+                  <span className="text-[11px] text-slate-500 block">
+                    {result.stats.totalStrokes} traços contínuos
+                  </span>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+                  <span className="text-[11px] text-slate-400 block">
+                    Viagem no Ar (G0)
+                  </span>
+                  <span className="text-lg font-bold font-mono text-orange-400">
+                    {result.stats.travelDistanceMm.toFixed(1)} mm
+                  </span>
+                  <span className="text-[11px] text-slate-500 block">
+                    {result.stats.penLifts} levantamentos Z
+                  </span>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+                  <span className="text-[11px] text-slate-400 block">
+                    Bounding Box Plotter
+                  </span>
+                  <span className="text-sm font-bold font-mono text-emerald-400">
+                    {result.stats.bboxPlotter.width.toFixed(2)} ×{' '}
+                    {result.stats.bboxPlotter.height.toFixed(2)} mm
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400 block">
+                    X:{result.stats.bboxPlotter.minX.toFixed(1)}..
+                    {result.stats.bboxPlotter.maxX.toFixed(1)} | Y:
+                    {result.stats.bboxPlotter.minY.toFixed(1)}..
+                    {result.stats.bboxPlotter.maxY.toFixed(1)}
+                  </span>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+                  <span className="text-[11px] text-slate-400 block">
+                    Tempo Estimado & Segurança
+                  </span>
+                  <span className="text-lg font-bold font-mono text-indigo-300">
+                    {Math.ceil(result.stats.estimatedTimeSec)} s
+                  </span>
+                  <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Zero Extrusão E / Zero Aquec.
+                  </span>
+                </div>
+              </div>
+
+              {/* Raw G-Code Inspector */}
+              <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800 bg-slate-900/90">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                      Inspeção de Código G-Code ({result.stats.totalLines} linhas)
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-400">
+                      carimbo_{fileSlug}.gcode
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(result.gcode);
+                      setCopiedGcode(true);
+                      setTimeout(() => setCopiedGcode(false), 2000);
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition"
+                  >
+                    {copiedGcode ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copiar G-Code
+                      </>
+                    )}
+                  </button>
+                </div>
+                <textarea
+                  readOnly
+                  value={result.gcode}
+                  className="w-full h-48 bg-slate-950 text-slate-300 font-mono text-xs p-3 focus:outline-none resize-y"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+export default App;

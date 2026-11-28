@@ -1,0 +1,28 @@
+{
+  "caderno_identificado": "Caderno Inteligente Jandaia (pauta padrão escolar ~7.5–8.0 mm)",
+  "linhas_pauta_detectadas_na_folha": 36,
+  "espacamento_mediano_pauta_px": 21.0,
+  "fator_escala_calibrado_mm_por_px": 0.3919,
+  "visto_mestre_calibracao": {
+    "id": 8,
+    "data": "07 OUT. 2026",
+    "motivo": "Carimbada limpa, alto contraste (p99=85.6) e sem escrita manuscrita encostando no carimbo",
+    "inclinacao_corrigida_graus": -4.5,
+    "medidas_originais_px": {
+      "topo_largura_px": 74,
+      "topo_altura_px": 19,
+      "data_largura_px": 60,
+      "data_altura_px": 14,
+      "vao_vertical_px": 6,
+      "altura_total_px": 39
+    },
+    "medidas_reais_calibradas_mm": {
+      "topo_largura_mm": 29.0,
+      "topo_altura_mm": 7.45,
+      "data_largura_mm": 23.51,
+      "data_altura_mm": 5.49,
+      "vao_vertical_mm": 2.35,
+      "altura_total_mm": 15.28
+    }
+  }
+}

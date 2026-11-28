@@ -1,0 +1,308 @@
+{
+  "schema_version": "1.0.0",
+  "projeto": "StampPlotter G-Code",
+  "unidade": "mm",
+  "sistema_coordenadas_local": {
+    "origem": "canto_superior_esquerdo_da_arte",
+    "eixo_x": "positivo_para_direita",
+    "eixo_y": "positivo_para_baixo",
+    "conversao_para_plotter": "x_plotter = origem_x + x_local; y_plotter = origem_y + (altura_total_mm - y_local)",
+    "espelhar_horizontal": false,
+    "observacao": "Para plotter 2D (caneta direto no papel), o texto NAO deve ser espelhado."
+  },
+  "dimensoes_totais_1to1_mm": {
+    "largura_arte": 29.0,
+    "altura_parte_superior": 7.5,
+    "vao_vertical_entre_topo_e_data": 2.35,
+    "altura_linha_data": 5.2,
+    "altura_total_arte": 15.05,
+    "bounding_box_local": [
+      0.05,
+      0.06,
+      29.026,
+      15.05
+    ]
+  },
+  "molecula_serotonina": {
+    "stroke_width_mm": 0.54,
+    "dot_radius_mm": 0.42,
+    "hexagon_vertices_mm": [
+      [
+        1.97,
+        4.38
+      ],
+      [
+        3.62,
+        3.43
+      ],
+      [
+        5.27,
+        4.38
+      ],
+      [
+        5.27,
+        6.28
+      ],
+      [
+        3.62,
+        7.23
+      ],
+      [
+        1.97,
+        6.28
+      ]
+    ],
+    "pentagon_open_chain_mm": [
+      [
+        5.27,
+        4.38
+      ],
+      [
+        7.12,
+        4.08
+      ],
+      [
+        8.07,
+        5.38
+      ],
+      [
+        7.12,
+        6.63
+      ],
+      [
+        5.27,
+        6.28
+      ]
+    ],
+    "oh_branch_mm": [
+      [
+        1.97,
+        4.38
+      ],
+      [
+        0.62,
+        3.43
+      ]
+    ],
+    "oh_terminal_dot_mm": {
+      "cx": 0.47,
+      "cy": 3.33,
+      "r": 0.42
+    },
+    "ethylamine_chain_mm": [
+      [
+        7.12,
+        4.08
+      ],
+      [
+        7.87,
+        2.33
+      ],
+      [
+        9.62,
+        2.33
+      ],
+      [
+        10.37,
+        0.58
+      ]
+    ],
+    "nh2_terminal_dot_mm": {
+      "cx": 10.42,
+      "cy": 0.48,
+      "r": 0.42
+    }
+  },
+  "textos_fixos": {
+    "visto": {
+      "texto": "VISTO!",
+      "arquivo_fonte": "public/fonts/DejaVuSans-Bold.ttf",
+      "cap_height_mm": 3.2,
+      "escala_horizontal": 1.0,
+      "tracking_mm": 0.34,
+      "posicao_local_mm": {
+        "x": 11.35,
+        "y_top": 0.35
+      },
+      "bbox_mm": [
+        11.35,
+        0.35,
+        28.744,
+        3.55
+      ]
+    },
+    "professora": {
+      "texto": "Profª Maisa",
+      "arquivo_fonte": "public/fonts/NotoSans-SemiBold.ttf",
+      "cap_height_mm": 2.65,
+      "escala_horizontal": 1.0,
+      "tracking_mm": 0.05,
+      "posicao_local_mm": {
+        "x": 9.1,
+        "y_top": 4.2
+      },
+      "bbox_mm": [
+        9.1,
+        4.056,
+        29.026,
+        6.85
+      ],
+      "suporte_caractere_ordinal": "ª (U+00AA) verificado na fonte local"
+    }
+  },
+  "linha_data_dinamica": {
+    "arquivo_fonte": "public/fonts/LiberationSansNarrow-Bold.ttf",
+    "cap_height_mm": 5.2,
+    "escala_horizontal": 0.52,
+    "tracking_mm": 0.0,
+    "y_top_mm": 9.85,
+    "y_bottom_mm": 15.05,
+    "slots_centros_x_mm": {
+      "dezena_dia": 3.85,
+      "unidade_dia": 7.55,
+      "mes": 14.3,
+      "ano": 23.1
+    },
+    "opcoes_digitos": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "opcoes_meses": [
+      "JAN.",
+      "FEV.",
+      "MAR.",
+      "ABR.",
+      "MAI.",
+      "JUN.",
+      "JUL.",
+      "AGO.",
+      "SET.",
+      "OUT.",
+      "NOV.",
+      "DEZ."
+    ],
+    "opcoes_anos_padrao": [
+      "2026",
+      "2027"
+    ],
+    "nota_fonte": "LiberationSansNarrow-Bold foi selecionada por manter a letra J sem descendente abaixo da linha de base e ter largura condensada fiel ao carimbo datador original."
+  },
+  "parametros_hatch_padrao": {
+    "modo_padrao": "contorno_mais_hatch",
+    "modos_disponiveis": [
+      "apenas_contorno",
+      "apenas_hatch",
+      "contorno_mais_hatch"
+    ],
+    "espacamento_mm": 0.25,
+    "angulo_graus": 45.0,
+    "tolerancia_curva_bezier_mm": 0.04,
+    "regra_furos": "even_odd",
+    "otimizacao_percurso": "nearest_neighbor_com_inversao_de_traco"
+  },
+  "presets_maquinas_plotter": [
+    {
+      "id": "printer_3d_z_pen",
+      "nome": "Impressora 3D com Caneta (Eixo Z — Marlin / Klipper)",
+      "area_util_mm": {
+        "x": 220,
+        "y": 220
+      },
+      "modo_caneta": "z_axis",
+      "z_pen_up_mm": 5.0,
+      "z_pen_down_mm": 0.0,
+      "z_safe_travel_mm": 10.0,
+      "offset_caneta_mm": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "feedrate_desenho_mm_min": 1200,
+      "feedrate_viagem_mm_min": 3000,
+      "feedrate_z_mm_min": 600,
+      "start_gcode": [
+        "G21",
+        "G90",
+        "M104 S0",
+        "M140 S0"
+      ],
+      "end_gcode": [
+        "G0 Z10.00 F600",
+        "M84"
+      ]
+    },
+    {
+      "id": "bambu_a1_z_pen",
+      "nome": "Bambu Lab A1 / Mesa 256mm (Eixo Z)",
+      "area_util_mm": {
+        "x": 256,
+        "y": 256
+      },
+      "modo_caneta": "z_axis",
+      "z_pen_up_mm": 5.0,
+      "z_pen_down_mm": 0.0,
+      "z_safe_travel_mm": 12.0,
+      "offset_caneta_mm": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "feedrate_desenho_mm_min": 1500,
+      "feedrate_viagem_mm_min": 4000,
+      "feedrate_z_mm_min": 600,
+      "start_gcode": [
+        "G21",
+        "G90",
+        "M104 S0",
+        "M140 S0"
+      ],
+      "end_gcode": [
+        "G0 Z12.00 F600"
+      ]
+    },
+    {
+      "id": "grbl_servo_plotter",
+      "nome": "Plotter CNC / GRBL (Servo M3 S)",
+      "area_util_mm": {
+        "x": 210,
+        "y": 297
+      },
+      "modo_caneta": "servo_m3",
+      "servo_cmd_up": "M3 S0",
+      "servo_cmd_down": "M3 S90",
+      "dwell_ms": 150,
+      "feedrate_desenho_mm_min": 1800,
+      "feedrate_viagem_mm_min": 4000,
+      "start_gcode": [
+        "G21",
+        "G90",
+        "M3 S0",
+        "G4 P0.2"
+      ],
+      "end_gcode": [
+        "M3 S0",
+        "G0 X0 Y0"
+      ]
+    }
+  ],
+  "arquivo_golden_referencia": {
+    "gcode": "samples/exemplo_plotter_07_OUT_2026.gcode",
+    "dry_run": "samples/exemplo_dry_run_07_OUT_2026.gcode",
+    "preview": "samples/preview_gcode_07_OUT_2026.png",
+    "estatisticas_esperadas": {
+      "total_linhas_gcode": 5272,
+      "total_tracos": 497,
+      "distancia_desenho_mm": 689.9,
+      "distancia_viagem_mm": 273.9,
+      "levantamentos_caneta": 497,
+      "possui_extrusao_E": false,
+      "possui_aquecimento": false
+    }
+  }
+}

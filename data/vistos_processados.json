@@ -1,0 +1,400 @@
+{
+  "origem_imagem": "Foto de página de caderno (3ª Etapa - Química — Caderno Inteligente Jandaia)",
+  "dimensoes_imagem_px": {
+    "largura": 563,
+    "altura": 1000
+  },
+  "total_vistos_detectados": 12,
+  "resumo_colunas": {
+    "esquerda": 9,
+    "direita": 3
+  },
+  "meses_observados_na_foto": [
+    "AGO.",
+    "SET.",
+    "OUT.",
+    "NOV."
+  ],
+  "vistos_referencia_calibracao_ids": [
+    5,
+    8,
+    10,
+    12
+  ],
+  "painel_comparativo": "assets/reference_vistos/painel_12_vistos_processados.png",
+  "sobreposicao_calibracao": "assets/reference_vistos/sobreposicao_calibracao_1to1.png",
+  "vistos": [
+    {
+      "id": 1,
+      "coluna": "esquerda",
+      "ordem_coluna": 1,
+      "data_completa": "21 AGO. 2026",
+      "dia": "21",
+      "mes": "AGO.",
+      "ano": "2026",
+      "anotacao_capitulo": "Capítulo 9",
+      "turma_caderno": "Q2",
+      "bbox_px": {
+        "x1": 45,
+        "y1": 162,
+        "x2": 132,
+        "y2": 214,
+        "largura_px": 87,
+        "altura_px": 52
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 14.5,
+        "y_mm": 24.3
+      },
+      "inclinacao_detectada_graus": -0.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": false,
+      "metricas_tinta": {
+        "contraste_p99": 87.4,
+        "densidade_tinta_pct": 14.1
+      },
+      "arquivo_recorte": "assets/reference_vistos/01_21_AGO_2026_Q2.png"
+    },
+    {
+      "id": 2,
+      "coluna": "esquerda",
+      "ordem_coluna": 2,
+      "data_completa": "26 AGO. 2026",
+      "dia": "26",
+      "mes": "AGO.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cap. 10",
+      "turma_caderno": "Q2",
+      "bbox_px": {
+        "x1": 54,
+        "y1": 224,
+        "x2": 144,
+        "y2": 276,
+        "largura_px": 90,
+        "altura_px": 52
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 18.0,
+        "y_mm": 48.6
+      },
+      "inclinacao_detectada_graus": -0.8,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": false,
+      "metricas_tinta": {
+        "contraste_p99": 88.2,
+        "densidade_tinta_pct": 12.29
+      },
+      "arquivo_recorte": "assets/reference_vistos/02_26_AGO_2026_Q2.png"
+    },
+    {
+      "id": 3,
+      "coluna": "esquerda",
+      "ordem_coluna": 3,
+      "data_completa": "26 AGO. 2026",
+      "dia": "26",
+      "mes": "AGO.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáp 5",
+      "turma_caderno": "Q1",
+      "bbox_px": {
+        "x1": 62,
+        "y1": 298,
+        "x2": 152,
+        "y2": 352,
+        "largura_px": 90,
+        "altura_px": 54
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 21.2,
+        "y_mm": 77.6
+      },
+      "inclinacao_detectada_graus": -0.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": false,
+      "metricas_tinta": {
+        "contraste_p99": 93.7,
+        "densidade_tinta_pct": 11.52
+      },
+      "arquivo_recorte": "assets/reference_vistos/03_26_AGO_2026_Q1.png"
+    },
+    {
+      "id": 4,
+      "coluna": "esquerda",
+      "ordem_coluna": 4,
+      "data_completa": "26 AGO. 2026",
+      "dia": "26",
+      "mes": "AGO.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáp 6",
+      "turma_caderno": "Q1",
+      "bbox_px": {
+        "x1": 72,
+        "y1": 365,
+        "x2": 162,
+        "y2": 418,
+        "largura_px": 90,
+        "altura_px": 53
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 25.1,
+        "y_mm": 103.9
+      },
+      "inclinacao_detectada_graus": -1.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": false,
+      "metricas_tinta": {
+        "contraste_p99": 80.4,
+        "densidade_tinta_pct": 10.94
+      },
+      "arquivo_recorte": "assets/reference_vistos/04_26_AGO_2026_Q1.png"
+    },
+    {
+      "id": 5,
+      "coluna": "esquerda",
+      "ordem_coluna": 5,
+      "data_completa": "23 SET. 2026",
+      "dia": "23",
+      "mes": "SET.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáp 12 e 13",
+      "turma_caderno": "Q2",
+      "bbox_px": {
+        "x1": 72,
+        "y1": 430,
+        "x2": 162,
+        "y2": 484,
+        "largura_px": 90,
+        "altura_px": 54
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 25.1,
+        "y_mm": 129.3
+      },
+      "inclinacao_detectada_graus": -1.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": true,
+      "metricas_tinta": {
+        "contraste_p99": 91.8,
+        "densidade_tinta_pct": 12.94
+      },
+      "arquivo_recorte": "assets/reference_vistos/05_23_SET_2026_Q2.png"
+    },
+    {
+      "id": 6,
+      "coluna": "esquerda",
+      "ordem_coluna": 6,
+      "data_completa": "25 SET. 2026",
+      "dia": "25",
+      "mes": "SET.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáps 10 e 11",
+      "turma_caderno": "Q1",
+      "bbox_px": {
+        "x1": 64,
+        "y1": 512,
+        "x2": 156,
+        "y2": 566,
+        "largura_px": 92,
+        "altura_px": 54
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 21.9,
+        "y_mm": 161.5
+      },
+      "inclinacao_detectada_graus": -2.5,
+      "falha_tinta_parcial": true,
+      "referencia_calibracao": false,
+      "metricas_tinta": {
+        "contraste_p99": 80.1,
+        "densidade_tinta_pct": 9.64
+      },
+      "arquivo_recorte": "assets/reference_vistos/06_25_SET_2026_Q1.png"
+    },
+    {
+      "id": 7,
+      "coluna": "esquerda",
+      "ordem_coluna": 7,
+      "data_completa": "02 OUT. 2026",
+      "dia": "02",
+      "mes": "OUT.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáp 12",
+      "turma_caderno": "Q1",
+      "bbox_px": {
+        "x1": 72,
+        "y1": 595,
+        "x2": 164,
+        "y2": 650,
+        "largura_px": 92,
+        "altura_px": 55
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 25.1,
+        "y_mm": 194.0
+      },
+      "inclinacao_detectada_graus": -2.0,
+      "falha_tinta_parcial": true,
+      "referencia_calibracao": false,
+      "metricas_tinta": {
+        "contraste_p99": 80.6,
+        "densidade_tinta_pct": 11.32
+      },
+      "arquivo_recorte": "assets/reference_vistos/07_02_OUT_2026_Q1.png"
+    },
+    {
+      "id": 8,
+      "coluna": "esquerda",
+      "ordem_coluna": 8,
+      "data_completa": "07 OUT. 2026",
+      "dia": "07",
+      "mes": "OUT.",
+      "ano": "2026",
+      "anotacao_capitulo": null,
+      "turma_caderno": null,
+      "bbox_px": {
+        "x1": 68,
+        "y1": 675,
+        "x2": 164,
+        "y2": 735,
+        "largura_px": 96,
+        "altura_px": 60
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 23.5,
+        "y_mm": 225.3
+      },
+      "inclinacao_detectada_graus": -4.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": true,
+      "metricas_tinta": {
+        "contraste_p99": 85.6,
+        "densidade_tinta_pct": 11.58
+      },
+      "arquivo_recorte": "assets/reference_vistos/08_07_OUT_2026_ref_limpa.png"
+    },
+    {
+      "id": 9,
+      "coluna": "esquerda",
+      "ordem_coluna": 9,
+      "data_completa": "21 OUT. 2026",
+      "dia": "21",
+      "mes": "OUT.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáp 15",
+      "turma_caderno": "Q2",
+      "bbox_px": {
+        "x1": 86,
+        "y1": 745,
+        "x2": 182,
+        "y2": 804,
+        "largura_px": 96,
+        "altura_px": 59
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 30.6,
+        "y_mm": 252.8
+      },
+      "inclinacao_detectada_graus": -2.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": false,
+      "metricas_tinta": {
+        "contraste_p99": 85.9,
+        "densidade_tinta_pct": 11.42
+      },
+      "arquivo_recorte": "assets/reference_vistos/09_21_OUT_2026_Q2.png"
+    },
+    {
+      "id": 10,
+      "coluna": "direita",
+      "ordem_coluna": 1,
+      "data_completa": "28 OUT. 2026",
+      "dia": "28",
+      "mes": "OUT.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáp 16",
+      "turma_caderno": "Q2",
+      "bbox_px": {
+        "x1": 242,
+        "y1": 162,
+        "x2": 332,
+        "y2": 216,
+        "largura_px": 90,
+        "altura_px": 54
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 91.7,
+        "y_mm": 24.3
+      },
+      "inclinacao_detectada_graus": -2.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": true,
+      "metricas_tinta": {
+        "contraste_p99": 88.6,
+        "densidade_tinta_pct": 13.56
+      },
+      "arquivo_recorte": "assets/reference_vistos/10_28_OUT_2026_Q2.png"
+    },
+    {
+      "id": 11,
+      "coluna": "direita",
+      "ordem_coluna": 2,
+      "data_completa": "11 NOV. 2026",
+      "dia": "11",
+      "mes": "NOV.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáp 17",
+      "turma_caderno": "Q2",
+      "bbox_px": {
+        "x1": 254,
+        "y1": 224,
+        "x2": 344,
+        "y2": 278,
+        "largura_px": 90,
+        "altura_px": 54
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 96.4,
+        "y_mm": 48.6
+      },
+      "inclinacao_detectada_graus": -1.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": false,
+      "metricas_tinta": {
+        "contraste_p99": 81.9,
+        "densidade_tinta_pct": 12.22
+      },
+      "arquivo_recorte": "assets/reference_vistos/11_11_NOV_2026_Q2.png"
+    },
+    {
+      "id": 12,
+      "coluna": "direita",
+      "ordem_coluna": 3,
+      "data_completa": "18 NOV. 2026",
+      "dia": "18",
+      "mes": "NOV.",
+      "ano": "2026",
+      "anotacao_capitulo": "Cáp 15 e 16",
+      "turma_caderno": "Q1",
+      "bbox_px": {
+        "x1": 270,
+        "y1": 295,
+        "x2": 360,
+        "y2": 352,
+        "largura_px": 90,
+        "altura_px": 57
+      },
+      "posicao_estimada_folha_mm": {
+        "x_mm": 102.7,
+        "y_mm": 76.4
+      },
+      "inclinacao_detectada_graus": -1.5,
+      "falha_tinta_parcial": false,
+      "referencia_calibracao": true,
+      "metricas_tinta": {
+        "contraste_p99": 88.2,
+        "densidade_tinta_pct": 12.38
+      },
+      "arquivo_recorte": "assets/reference_vistos/12_18_NOV_2026_Q1.png"
+    }
+  ]
+}
