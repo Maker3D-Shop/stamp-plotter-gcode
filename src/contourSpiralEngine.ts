@@ -21,7 +21,7 @@ function polygonSignedArea(poly: Point2D[]): number {
 /**
  * Point-in-polygon test using even-odd ray casting across all contours of a glyph
  */
-function isPointInsideEvenOdd(pt: Point2D, contours: Point2D[][]): boolean {
+export function isPointInsideEvenOdd(pt: Point2D, contours: Point2D[][]): boolean {
   let inside = false;
   for (const poly of contours) {
     const n = poly.length;
@@ -35,6 +35,67 @@ function isPointInsideEvenOdd(pt: Point2D, contours: Point2D[][]): boolean {
     }
   }
   return inside;
+}
+
+/**
+ * Checks if two segments (a1->a2) and (b1->b2) properly intersect
+ */
+function segmentsIntersect(a1: Point2D, a2: Point2D, b1: Point2D, b2: Point2D): boolean {
+  const ccw = (p1: Point2D, p2: Point2D, p3: Point2D) =>
+    (p3.y - p1.y) * (p2.x - p1.x) - (p2.y - p1.y) * (p3.x - p1.x);
+  const d1 = ccw(b1, b2, a1);
+  const d2 = ccw(b1, b2, a2);
+  const d3 = ccw(a1, a2, b1);
+  const d4 = ccw(a1, a2, b2);
+  if (((d1 > 1e-7 && d2 < -1e-7) || (d1 < -1e-7 && d2 > 1e-7)) &&
+      ((d3 > 1e-7 && d4 < -1e-7) || (d3 < -1e-7 && d4 > 1e-7))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Verifies if the straight line segment `p1 -> p2` stays 100% INSIDE the filled ink area of the glyph
+ * without crossing any outer boundary or inner hole boundary!
+ */
+function isSegmentStrictlyInsideGlyph(
+  p1: Point2D,
+  p2: Point2D,
+  glyphContours: Point2D[][],
+  minClearanceMm = 0.02
+): boolean {
+  const len = dist(p1, p2);
+  if (len < 1e-5) return true;
+
+  // 1. Check intersection against every contour edge
+  for (const poly of glyphContours) {
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const e1 = poly[i];
+      const e2 = poly[(i + 1) % n];
+      if (segmentsIntersect(p1, p2, e1, e2)) {
+        return false;
+      }
+    }
+  }
+
+  // 2. Sample points along the segment (including midpoint) and verify even-odd inside + clearance
+  const samples = Math.max(3, Math.ceil(len / 0.08));
+  for (let s = 1; s < samples; s++) {
+    const t = s / samples;
+    const mid = {
+      x: p1.x + (p2.x - p1.x) * t,
+      y: p1.y + (p2.y - p1.y) * t,
+    };
+    if (!isPointInsideEvenOdd(mid, glyphContours)) {
+      return false;
+    }
+    if (minClearanceMm > 0 && distToContourBoundary(mid, glyphContours) < minClearanceMm) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /**
@@ -64,22 +125,28 @@ function distToContourBoundary(pt: Point2D, contours: Point2D[][]): number {
 }
 
 /**
- * Offsets a single closed polygon ring inward (into the filled ink region of the glyph)
- * by `insetMm` using miter-limited vertex bisectors, and filters/clips vertices that cross the medial axis.
+ * Offsets a closed polygon ring inward into the filled ink region of the glyph by `insetMm`.
+ * IMPORTANT: When an inner offset pinches off a narrow neck (like the middle stem of '2', 'S', '5', '7'),
+ * the surviving vertices split into multiple disconnected runs/islands.
+ * Instead of connecting disconnected runs with a straight line across the middle of the letter,
+ * this function returns each contiguous valid sub-path (or closed sub-island) separately,
+ * and validates every segment with `isSegmentStrictlyInsideGlyph`!
  */
-function offsetContourInward(
+function offsetContourInwardSafe(
   ring: Point2D[],
   allGlyphContours: Point2D[][],
   insetMm: number
-): Point2D[] {
-  if (insetMm <= 1e-4 || ring.length < 3) return ring;
+): Array<{ points: Point2D[]; closed: boolean }> {
+  if (insetMm <= 1e-4 || ring.length < 3) {
+    return [{ points: ring, closed: true }];
+  }
 
   const area = polygonSignedArea(ring);
-  const sign = area >= 0 ? 1 : -1; // For CW in Y-down, inward left normal is (-dy, dx) * sign
+  const sign = area >= 0 ? 1 : -1;
 
-  // Subdivide long straight edges first so the medial-axis filter can cleanly trim narrow corners (like V, A, M, 7)
+  // Subdivide ring into fine steps (~0.10 mm) so normals and medial-axis filtering are accurate
   const dense: Point2D[] = [];
-  const maxSegLen = 0.14;
+  const maxSegLen = 0.10;
   for (let i = 0; i < ring.length; i++) {
     const p1 = ring[i];
     const p2 = ring[(i + 1) % ring.length];
@@ -98,7 +165,8 @@ function offsetContourInward(
   }
 
   const n = dense.length;
-  const candidatePts: Point2D[] = [];
+  const shiftedPts: Array<Point2D | null> = new Array(n).fill(null);
+  const reqClearance = insetMm * 0.78;
 
   for (let i = 0; i < n; i++) {
     const prev = dense[(i - 1 + n) % n];
@@ -129,26 +197,91 @@ function offsetContourInward(
     }
 
     const cosHalf = bx * n1x + by * n1y;
-    const miter = Math.min(2.2, 1 / Math.max(0.35, Math.abs(cosHalf)));
+    const miter = Math.min(1.65, 1 / Math.max(0.45, Math.abs(cosHalf)));
     const candidate = {
       x: curr.x + bx * insetMm * miter,
       y: curr.y + by * insetMm * miter,
     };
 
-    // Check if candidate is still inside the ink region AND at least (insetMm * 0.72) away from all boundaries
     if (
       isPointInsideEvenOdd(candidate, allGlyphContours) &&
-      distToContourBoundary(candidate, allGlyphContours) >= insetMm * 0.70
+      distToContourBoundary(candidate, allGlyphContours) >= reqClearance
     ) {
-      candidatePts.push(candidate);
+      shiftedPts[i] = candidate;
     }
   }
 
-  return candidatePts;
+  // Group contiguous non-null points AND break whenever the segment between two consecutive points
+  // either jumps too far (> 0.45 mm) or leaves the glyph ink region!
+  const validCount = shiftedPts.filter((p) => p !== null).length;
+  if (validCount < 2) return [];
+
+  // If all points are valid, check if the entire loop stays inside
+  const segmentsOut: Array<{ points: Point2D[]; closed: boolean }> = [];
+
+  // Find a null gap to start scanning so wrap-around contiguous runs aren't split unnecessarily
+  let startIdx = 0;
+  for (let i = 0; i < n; i++) {
+    if (shiftedPts[i] === null) {
+      startIdx = (i + 1) % n;
+      break;
+    }
+  }
+
+  let currentRun: Point2D[] = [];
+  const flushRun = () => {
+    if (currentRun.length >= 2) {
+      // Check if first and last point of this run can safely close inside the glyph
+      const first = currentRun[0];
+      const last = currentRun[currentRun.length - 1];
+      const canClose =
+        currentRun.length >= 4 &&
+        dist(first, last) <= 0.40 &&
+        isSegmentStrictlyInsideGlyph(last, first, allGlyphContours, reqClearance * 0.5);
+      segmentsOut.push({
+        points: currentRun,
+        closed: canClose,
+      });
+    }
+    currentRun = [];
+  };
+
+  for (let step = 0; step < n; step++) {
+    const idx = (startIdx + step) % n;
+    const pt = shiftedPts[idx];
+    if (!pt) {
+      flushRun();
+      continue;
+    }
+
+    if (currentRun.length === 0) {
+      currentRun.push(pt);
+    } else {
+      const prevPt = currentRun[currentRun.length - 1];
+      const d = dist(prevPt, pt);
+      // Never draw a long jump or any segment that crosses outside the letter's ink!
+      if (
+        d <= 0.45 &&
+        isSegmentStrictlyInsideGlyph(prevPt, pt, allGlyphContours, reqClearance * 0.5)
+      ) {
+        if (d > 1e-4) {
+          currentRun.push(pt);
+        }
+      } else {
+        flushRun();
+        currentRun.push(pt);
+      }
+    }
+  }
+  flushRun();
+
+  return segmentsOut;
 }
 
 /**
- * Thins a glyph's contours inward by `thinningMm` so the pen tip thickness doesn't make letters look bloated.
+ * Thins a glyph's outer/inner contours inward by `thinningMm` so the physical pen tip thickness
+ * doesn't make letters look bloated.
+ * Uses a gentle, topology-preserving offset that keeps each contour ring intact.
  */
 export function applyGlyphThinning(
   glyphContours: Point2D[][],
@@ -156,23 +289,30 @@ export function applyGlyphThinning(
 ): Point2D[][] {
   if (thinningMm <= 0.005) return glyphContours;
   const out: Point2D[][] = [];
+
   for (const ring of glyphContours) {
-    const insetRing = offsetContourInward(ring, glyphContours, thinningMm);
-    if (insetRing.length >= 3) {
-      out.push(insetRing);
+    const subPaths = offsetContourInwardSafe(ring, glyphContours, thinningMm);
+    // If thinning preserved a single closed loop, use it; otherwise use a lighter thinning so outer contour never breaks
+    const mainClosed = subPaths.find((s) => s.closed && s.points.length >= 3);
+    if (mainClosed && subPaths.length === 1) {
+      out.push(mainClosed.points);
     } else {
-      out.push(ring);
+      const halfSub = offsetContourInwardSafe(ring, glyphContours, thinningMm * 0.5);
+      const halfClosed = halfSub.find((s) => s.closed && s.points.length >= 3);
+      out.push(halfClosed && halfSub.length === 1 ? halfClosed.points : ring);
     }
   }
   return out;
 }
 
 /**
- * Generates a SINGLE CONTINUOUS SPIRAL CONTOUR-OFFSET PATH per letter/glyph!
- * - For a 'V', it draws the outer V contour, then steps inward by `spacingMm` without lifting the pen
- *   and draws smaller and smaller V contours until the letter is completely filled.
- * - For letters with holes ('O', 'P', 'a', '0', '6', '8', '9'), it spirals the outer contour inward AND
- *   spirals the inner hole contour outward, connecting them smoothly so the letter is drawn in one continuous stroke (or minimal travel) without crossing the hole!
+ * Generates CONCENTRIC CONTOUR-OFFSET PATHS per letter/glyph!
+ * - Every segment and every transition bridge between concentric shells is strictly checked
+ *   with `isSegmentStrictlyInsideGlyph` so it NEVER draws a line across the empty middle of '2', 'S', '0', '6', '8', 'P', 'O', 'a'!
+ * - Whenever the pen can step from an outer contour to the next inner contour via a short bridge (`<= 2.5 * stepMm`)
+ *   that stays 100% inside the letter's ink, it keeps the pen DOWN continuously.
+ * - When an inner contour splits into disconnected pockets (e.g. top arch and bottom bar of '2'),
+ *   it lifts the pen cleanly instead of dragging a line across the middle of the '2'!
  */
 export function generateContinuousContourSpiralForGlyph(
   glyphContours: Point2D[][],
@@ -185,76 +325,150 @@ export function generateContinuousContourSpiralForGlyph(
   const stepMm = Math.max(0.10, spacingMm);
   const maxPasses = 12;
 
-  // Build concentric shells for each contour ring in this glyph
-  const shellsByRing: Point2D[][][] = baseContours.map((ring) => {
-    const ringShells: Point2D[][] = [ring];
-    for (let pass = 1; pass <= maxPasses; pass++) {
-      const insetDist = pass * stepMm;
-      const nextRing = offsetContourInward(ring, baseContours, insetDist);
-      if (nextRing.length < 3) break;
-      ringShells.push(nextRing);
+  // Collect all valid contour pieces for this glyph:
+  // Start with the base outer/inner contours, then add inward concentric offset pieces
+  const allPieces: Array<{ points: Point2D[]; closed: boolean }> = [];
+
+  for (const ring of baseContours) {
+    if (ring.length >= 3) {
+      allPieces.push({ points: [...ring], closed: true });
     }
-    return ringShells;
-  });
+  }
 
-  // Stitch each ring's concentric shells into a SINGLE continuous spiral polyline (pen stays down the entire time!)
-  const resultPolylines: Polyline[] = [];
+  for (let pass = 1; pass <= maxPasses; pass++) {
+    const insetDist = pass * stepMm;
+    let addedInPass = 0;
+    for (const ring of baseContours) {
+      const subPieces = offsetContourInwardSafe(ring, baseContours, insetDist);
+      for (const piece of subPieces) {
+        if (piece.points.length >= 2) {
+          allPieces.push(piece);
+          addedInPass++;
+        }
+      }
+    }
+    if (addedInPass === 0) break;
+  }
 
-  for (const ringShells of shellsByRing) {
-    const spiralPts: Point2D[] = [];
+  if (allPieces.length === 0) return [];
 
-    for (let s = 0; s < ringShells.length; s++) {
-      const shell = ringShells[s];
-      if (shell.length < 2) continue;
+  // Convert each piece into an explicit point sequence (closing closed loops back to points[0])
+  // and chain them within this glyph:
+  // If the bridge from current pen tip to the next piece's start/entry is short AND strictly inside the glyph ink,
+  // stitch them into the SAME continuous polyline without lifting the pen!
+  // Otherwise, finish the current stroke and start a new stroke (still inside the same letter before moving to the next letter).
+  const remaining = allPieces.map((p) => ({
+    points: [...p.points],
+    closed: p.closed,
+  }));
 
-      if (spiralPts.length === 0) {
-        // Start at first vertex of outermost contour and close the loop back to shell[0]
-        for (const pt of shell) spiralPts.push({ ...pt });
-        spiralPts.push({ ...shell[0] });
-      } else {
-        // Find the vertex on `shell` closest to the current pen tip (`lastPt`)
-        const lastPt = spiralPts[spiralPts.length - 1];
-        let bestIdx = 0;
-        let bestD = Infinity;
-        for (let i = 0; i < shell.length; i++) {
-          const d = dist(lastPt, shell[i]);
-          if (d < bestD) {
-            bestD = d;
-            bestIdx = i;
+  const glyphPolylines: Polyline[] = [];
+  let activeStroke: Point2D[] = [];
+
+  const appendPieceToActive = (
+    piece: { points: Point2D[]; closed: boolean },
+    entryIndex: number,
+    reverseOpen: boolean
+  ) => {
+    if (piece.closed) {
+      const len = piece.points.length;
+      for (let k = 0; k < len; k++) {
+        activeStroke.push({ ...piece.points[(entryIndex + k) % len] });
+      }
+      activeStroke.push({ ...piece.points[entryIndex % len] });
+    } else {
+      const pts = reverseOpen ? [...piece.points].reverse() : piece.points;
+      for (const pt of pts) {
+        activeStroke.push({ ...pt });
+      }
+    }
+  };
+
+  // Start with the first (outermost) contour of the letter
+  const firstPiece = remaining.shift()!;
+  appendPieceToActive(firstPiece, 0, false);
+
+  while (remaining.length > 0) {
+    const currTip = activeStroke[activeStroke.length - 1];
+
+    let bestPieceIdx = -1;
+    let bestEntryIdx = 0;
+    let bestReverse = false;
+    let bestDist = Infinity;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      if (cand.closed) {
+        // We can enter a closed contour loop at ANY of its vertices
+        for (let v = 0; v < cand.points.length; v++) {
+          const d = dist(currTip, cand.points[v]);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPieceIdx = i;
+            bestEntryIdx = v;
+            bestReverse = false;
           }
         }
-
-        // If the step to the next inner shell is short (within 4 * stepMm), keep the pen DOWN and spiral continuously!
-        if (bestD <= stepMm * 4.5) {
-          for (let k = 0; k < shell.length; k++) {
-            const pt = shell[(bestIdx + k) % shell.length];
-            spiralPts.push({ ...pt });
-          }
-          spiralPts.push({ ...shell[bestIdx] });
-        } else {
-          // Flush current continuous spiral and start a new stroke for disconnected pocket
-          resultPolylines.push({
-            points: [...spiralPts],
-            closed: false,
-            kind: 'contour',
-          });
-          spiralPts.length = 0;
-          for (const pt of shell) spiralPts.push({ ...pt });
-          spiralPts.push({ ...shell[0] });
+      } else {
+        // Open contour piece: can enter at start or end
+        const dStart = dist(currTip, cand.points[0]);
+        if (dStart < bestDist) {
+          bestDist = dStart;
+          bestPieceIdx = i;
+          bestEntryIdx = 0;
+          bestReverse = false;
+        }
+        const dEnd = dist(currTip, cand.points[cand.points.length - 1]);
+        if (dEnd < bestDist) {
+          bestDist = dEnd;
+          bestPieceIdx = i;
+          bestEntryIdx = cand.points.length - 1;
+          bestReverse = true;
         }
       }
     }
 
-    if (spiralPts.length >= 2) {
-      resultPolylines.push({
-        points: spiralPts,
-        closed: false,
-        kind: 'contour',
-      });
+    if (bestPieceIdx === -1) break;
+
+    const chosen = remaining.splice(bestPieceIdx, 1)[0];
+    const targetPt = chosen.closed
+      ? chosen.points[bestEntryIdx]
+      : bestReverse
+      ? chosen.points[chosen.points.length - 1]
+      : chosen.points[0];
+
+    // CRITICAL CHECK: Only keep the pen down between concentric shells if:
+    // 1) The bridge distance is short (<= stepMm * 2.4)
+    // 2) The straight bridge segment currTip -> targetPt stays 100% INSIDE the letter's ink (never crosses white space!)
+    const canStitchWithoutLift =
+      bestDist <= stepMm * 2.4 &&
+      isSegmentStrictlyInsideGlyph(currTip, targetPt, baseContours, 0.01);
+
+    if (canStitchWithoutLift) {
+      appendPieceToActive(chosen, bestEntryIdx, bestReverse);
+    } else {
+      // Flush current continuous stroke and lift pen to start the next pocket of this same letter
+      if (activeStroke.length >= 2) {
+        glyphPolylines.push({
+          points: activeStroke,
+          closed: false,
+          kind: 'contour',
+        });
+      }
+      activeStroke = [];
+      appendPieceToActive(chosen, bestEntryIdx, bestReverse);
     }
   }
 
-  return resultPolylines;
+  if (activeStroke.length >= 2) {
+    glyphPolylines.push({
+      points: activeStroke,
+      closed: false,
+      kind: 'contour',
+    });
+  }
+
+  return glyphPolylines;
 }
 
 /**
@@ -313,11 +527,9 @@ export function computeStampPressureZOffset(
   maxVariationMm: number
 ): number {
   if (maxVariationMm <= 0.001) return 0;
-  // Multi-frequency spatial Perlin-like sine wave across the stamp area
   const w1 = Math.sin(xMm * 0.42 + yMm * 0.31);
   const w2 = Math.cos(xMm * 0.85 - yMm * 0.67);
   const w3 = Math.sin((xMm + yMm) * 1.35);
-  // Normalize to 0..1 with emphasis on occasional light-pressure zones
   const raw = (w1 * 0.45 + w2 * 0.35 + w3 * 0.2 + 1) * 0.5;
   const shaped = Math.pow(Math.max(0, Math.min(1, raw)), 1.8);
   return Number((shaped * maxVariationMm).toFixed(3));
