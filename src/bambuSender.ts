@@ -152,6 +152,7 @@ export interface BambuLanConfig {
   serial: string;
   accessCode: string;
   autoStartPrint: boolean;
+  bridgeUrl?: string;
 }
 
 export interface BambuSendResponse {
@@ -162,8 +163,48 @@ export interface BambuSendResponse {
 }
 
 /**
+ * Checks if the local Node/Vite Bambu Lab A1 bridge is reachable (either relative `/api/bambu/ping` or `http://127.0.0.1:5173/api/bambu/ping`)
+ */
+export async function checkLocalBridgeStatus(customBridgeUrl?: string): Promise<{
+  online: boolean;
+  endpointBase: string;
+}> {
+  const candidates = [
+    customBridgeUrl?.replace(/\/+$/, ''),
+    window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost'
+      ? ''
+      : 'http://127.0.0.1:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:5173',
+  ].filter((v): v is string => v !== undefined);
+
+  for (const base of candidates) {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 1500);
+      const res = await fetch(`${base}/api/bambu/ping`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.ok) {
+          return { online: true, endpointBase: base };
+        }
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  return { online: false, endpointBase: 'http://127.0.0.1:5173' };
+}
+
+/**
  * Calls the local Node/Vite middleware `/api/bambu/send` which connects via FTPS (port 990) + MQTT over TLS (port 8883)
  * directly to the Bambu Lab A1 on the local Wi-Fi network.
+ * Automatically routes to `http://127.0.0.1:5173/api/bambu/send` when the user is on GitHub Pages (`maker3d-shop.github.io`) so it never hits GitHub's static 405 error!
  */
 export async function sendToBambuA1ViaLocalBridge(
   config: BambuLanConfig,
@@ -186,7 +227,14 @@ export async function sendToBambuA1ViaLocalBridge(
   }
   const base64_3mf = btoa(binary);
 
-  const res = await fetch('/api/bambu/send', {
+  const bridgeCheck = await checkLocalBridgeStatus(config.bridgeUrl);
+  if (!bridgeCheck.online) {
+    throw new Error(
+      'A Ponte Local Wi-Fi (http://127.0.0.1:5173) não foi detectada em execução neste computador. Para enviar via FTPS/MQTT direto pelo Wi-Fi, mantenha a Ponte Local aberta (INICIAR_PONTE_BAMBU_A1.bat ou npm run dev), OU clique no botão abaixo para baixar o arquivo .gcode.3mf e enviar em 1 clique pelo Bambu Studio.'
+    );
+  }
+
+  const res = await fetch(`${bridgeCheck.endpointBase}/api/bambu/send`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -204,7 +252,7 @@ export async function sendToBambuA1ViaLocalBridge(
   if (!res.ok) {
     const text = await res.text();
     throw new Error(
-      `Ponte Local Wi-Fi indisponível (${res.status}): ${text}. Certifique-se de estar rodando localmente (npm run dev).`
+      `Erro HTTP ${res.status} na Ponte Local Wi-Fi: ${text.slice(0, 180)}`
     );
   }
 

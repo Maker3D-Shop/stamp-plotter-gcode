@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Wifi,
   Usb,
@@ -13,11 +13,13 @@ import {
   Play,
   Square,
   Info,
+  RefreshCw,
 } from 'lucide-react';
 import { GCodeResult } from '../types';
 import {
   BambuLanConfig,
   buildBambuGcode3mf,
+  checkLocalBridgeStatus,
   sendToBambuA1ViaLocalBridge,
 } from '../bambuSender';
 
@@ -63,6 +65,28 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
     message: string;
     details?: string;
   }>({ state: 'idle', message: '' });
+
+  const [bridgeStatus, setBridgeStatus] = useState<{
+    checking: boolean;
+    online: boolean;
+    endpointBase: string;
+  }>({ checking: true, online: false, endpointBase: 'http://127.0.0.1:5173' });
+
+  const refreshBridgeStatus = async () => {
+    setBridgeStatus((prev) => ({ ...prev, checking: true }));
+    const res = await checkLocalBridgeStatus(bambuConfig.bridgeUrl);
+    setBridgeStatus({
+      checking: false,
+      online: res.online,
+      endpointBase: res.endpointBase || 'http://127.0.0.1:5173',
+    });
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      refreshBridgeStatus();
+    }
+  }, [isOpen]);
 
   // Web Serial state (for Marlin / Klipper / GRBL USB direct streaming)
   const [baudRate, setBaudRate] = useState<number>(115200);
@@ -432,18 +456,51 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
         <div className="p-5 overflow-y-auto space-y-4 flex-1">
           {mode === 'bambu_lan' && (
             <div className="space-y-4">
-              <div className="bg-sky-950/30 border border-sky-500/30 rounded-xl p-3.5 text-xs text-sky-200 space-y-1.5">
-                <div className="font-bold flex items-center gap-1.5 text-sky-300">
-                  <Info className="w-4 h-4 shrink-0" />
-                  Envio Direto sem Fio para a Bambu Lab A1 (FTPS 990 + MQTT 8883)
+              <div className="bg-sky-950/30 border border-sky-500/30 rounded-xl p-3.5 text-xs text-sky-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold flex items-center gap-1.5 text-sky-300">
+                    <Info className="w-4 h-4 shrink-0" />
+                    Envio Direto sem Fio para a Bambu Lab A1 (FTPS 990 + MQTT 8883)
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 border ${
+                        bridgeStatus.checking
+                          ? 'bg-slate-800 text-slate-300 border-slate-700'
+                          : bridgeStatus.online
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          bridgeStatus.checking
+                            ? 'bg-slate-400 animate-pulse'
+                            : bridgeStatus.online
+                            ? 'bg-emerald-400'
+                            : 'bg-amber-400'
+                        }`}
+                      />
+                      {bridgeStatus.checking
+                        ? 'Verificando Ponte Local...'
+                        : bridgeStatus.online
+                        ? 'Ponte Local Wi-Fi: CONECTADA (127.0.0.1:5173)'
+                        : 'Ponte Local Wi-Fi: Offline'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={refreshBridgeStatus}
+                      className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
+                      title="Recarregar status da Ponte Local Wi-Fi"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
                 <p className="text-slate-300 leading-relaxed">
-                  Na tela da sua <strong>Bambu Lab A1</strong>, acesse{' '}
-                  <code>Configurações → WLAN / LAN Only Mode</code> para ver o{' '}
-                  <strong>IP</strong>, o <strong>Access Code (8 dígitos)</strong> e o{' '}
-                  <strong>Número de Série (SN)</strong>. Quando você roda o projeto localmente (
-                  <code>npm run dev</code>), o servidor integrado envia o pacote{' '}
-                  <code>{activeFilenameBase}.gcode.3mf</code> direto para o cartão microSD da A1 via Wi-Fi e dispara o início da plotagem!
+                  Seus dados (<strong>IP</strong>, <strong>Access Code</strong> e{' '}
+                  <strong>Número de Série SN</strong>) ficam <strong>salvos automaticamente</strong> neste navegador. Mesmo acessando pelo link do <strong>GitHub Pages</strong>, o site se conecta automaticamente à Ponte Local (<code>http://127.0.0.1:5173</code>) sem erro 405!
                 </p>
               </div>
 
@@ -507,18 +564,29 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                 </div>
               </label>
 
-              <button
-                onClick={handleSendBambuLan}
-                disabled={status.state === 'sending'}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold shadow-lg transition"
-              >
-                {status.state === 'sending' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Send className="w-4 h-4" />
-                )}
-                Enviar via Wi-Fi LAN para Bambu Lab A1 ({bambuConfig.ip})
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  onClick={handleSendBambuLan}
+                  disabled={status.state === 'sending'}
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold shadow-lg transition"
+                >
+                  {status.state === 'sending' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  Enviar via Wi-Fi LAN ({bambuConfig.ip})
+                </button>
+
+                <button
+                  onClick={handleDownload3mf}
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-bold transition"
+                  title="Funciona 100% online sem precisar da ponte local: baixa o .gcode.3mf pronto para abrir no Bambu Studio ou microSD"
+                >
+                  <Download className="w-4 h-4" />
+                  Baixar .gcode.3mf (Bambu Studio / SD)
+                </button>
+              </div>
             </div>
           )}
 

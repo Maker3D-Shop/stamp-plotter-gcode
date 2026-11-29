@@ -14,7 +14,34 @@ function bambuLanBridgePlugin(): Plugin {
   return {
     name: 'bambu-lan-bridge',
     configureServer(server) {
+      // Status ping endpoint so both localhost and GitHub Pages can detect when the local bridge is online
+      server.middlewares.use('/api/bambu/ping', (req, res) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        res.setHeader('Access-Control-Allow-Private-Network', 'true');
+        if (req.method === 'OPTIONS') {
+          res.statusCode = 204;
+          res.end();
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json');
+        res.statusCode = 200;
+        res.end(JSON.stringify({ ok: true, bridge: 'StampPlotter Local Bambu A1 Bridge v1.0' }));
+      });
+
       server.middlewares.use('/api/bambu/send', (req, res) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        res.setHeader('Access-Control-Allow-Private-Network', 'true');
+
+        if (req.method === 'OPTIONS') {
+          res.statusCode = 204;
+          res.end();
+          return;
+        }
+
         if (req.method !== 'POST') {
           res.statusCode = 405;
           res.end(JSON.stringify({ ok: false, message: 'Method Not Allowed' }));

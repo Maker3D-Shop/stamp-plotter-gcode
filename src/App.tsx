@@ -43,6 +43,11 @@ const PAPER_PRESETS = [
   { id: '210x297', label: 'Folha A4 210×297 mm (Caderno / GRBL)', w: 210, h: 297 },
 ];
 
+const STORAGE_KEY_STAMPS = 'stamp_plotter_saved_stamps_v2';
+const STORAGE_KEY_SELECTED_ID = 'stamp_plotter_saved_selected_id_v2';
+const STORAGE_KEY_CONFIG = 'stamp_plotter_saved_config_v2';
+const STORAGE_KEY_FILENAME = 'stamp_plotter_saved_filename_v2';
+
 export function App() {
   const [fonts, setFonts] = useState<LoadedFonts | null>(null);
   const [fontError, setFontError] = useState<string | null>(null);
@@ -50,33 +55,56 @@ export function App() {
   const [showTravelG0, setShowTravelG0] = useState<boolean>(true);
   const [copiedGcode, setCopiedGcode] = useState<boolean>(false);
   const [isDirectSendOpen, setIsDirectSendOpen] = useState<boolean>(false);
-  const [customFileName, setCustomFileName] = useState<string>('');
+  const [customFileName, setCustomFileName] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY_FILENAME) || '';
+    } catch {
+      return '';
+    }
+  });
 
-  // Default stamp: Golden Reference 07 OUT. 2026 at X=50, Y=50
-  const [stamps, setStamps] = useState<StampInstance[]>([
-    {
-      id: '1',
-      label: 'Visto #08 (Golden Reference)',
-      xMm: 50.0,
-      yMm: 50.0,
-      rotationDeg: 0,
-      dezenaDia: '0',
-      unidadeDia: '7',
-      mes: 'OUT.',
-      ano: '2026',
-      enabled: true,
-      turma: null,
-      capitulo: 'Ref. Limpa',
-    },
-  ]);
+  // Step 1: Stamps list (Date, Position X/Y, Rotation, Multi-stamps) persisted in localStorage
+  const [stamps, setStamps] = useState<StampInstance[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_STAMPS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: '1',
+        label: 'Visto #08 (Golden Reference)',
+        xMm: 50.0,
+        yMm: 50.0,
+        rotationDeg: 0,
+        dezenaDia: '0',
+        unidadeDia: '7',
+        mes: 'OUT.',
+        ano: '2026',
+        enabled: true,
+        turma: null,
+        capitulo: 'Ref. Limpa',
+      },
+    ];
+  });
 
-  const [selectedStampId, setSelectedStampId] = useState<string>('1');
+  const [selectedStampId, setSelectedStampId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY_SELECTED_ID) || '1';
+    } catch {
+      return '1';
+    }
+  });
 
-  // Default machine: Bambu Lab A1 (256x256mm) from stamp_geometry_spec.json
+  // Steps 2 & 3: Machine, Homing, Variable Pen Heights, Hatch & Molecule settings persisted in localStorage
   const defaultPreset =
     spec.presets_maquinas_plotter.find((p) => p.id === 'bambu_a1_z_pen') ||
     spec.presets_maquinas_plotter[1];
-  const [config, setConfig] = useState<PlotterConfig>({
+  const defaultConfigObj: PlotterConfig = {
     presetId: defaultPreset.id,
     bedWidthMm: defaultPreset.area_util_mm.x,
     bedHeightMm: defaultPreset.area_util_mm.y,
@@ -103,7 +131,52 @@ export function App() {
     bezierToleranceMm: spec.parametros_hatch_padrao.tolerancia_curva_bezier_mm,
     moleculePassMode: 'single',
     optimizeNearestNeighbor: true,
+  };
+
+  const [config, setConfig] = useState<PlotterConfig>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_CONFIG);
+      if (saved) {
+        return { ...defaultConfigObj, ...JSON.parse(saved) };
+      }
+    } catch {
+      // ignore
+    }
+    return defaultConfigObj;
   });
+
+  // Persist Steps 1, 2, 3, and 4 automatically whenever they change
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_STAMPS, JSON.stringify(stamps));
+    } catch {
+      // ignore
+    }
+  }, [stamps]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_SELECTED_ID, selectedStampId);
+    } catch {
+      // ignore
+    }
+  }, [selectedStampId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(config));
+    } catch {
+      // ignore
+    }
+  }, [config]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_FILENAME, customFileName);
+    } catch {
+      // ignore
+    }
+  }, [customFileName]);
 
   useEffect(() => {
     loadLocalFonts()
