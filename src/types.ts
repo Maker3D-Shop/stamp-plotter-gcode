@@ -1,6 +1,7 @@
 export interface Point2D {
   x: number;
   y: number;
+  zOffset?: number;
 }
 
 export interface Polyline {
@@ -25,7 +26,11 @@ export interface StampInstance {
   capitulo?: string | null;
 }
 
-export type HatchMode = 'apenas_contorno' | 'apenas_hatch' | 'contorno_mais_hatch';
+export type HatchMode =
+  | 'contorno_concentrico_continuo'
+  | 'contorno_mais_hatch'
+  | 'apenas_contorno'
+  | 'apenas_hatch';
 export type MoleculePassMode = 'single' | 'double';
 
 export interface PlotterConfig {
@@ -61,6 +66,9 @@ export interface PlotterConfig {
   bezierToleranceMm: number;
   moleculePassMode: MoleculePassMode;
   optimizeNearestNeighbor: boolean;
+  letterThinningMm: number;
+  stampEffectEnabled: boolean;
+  stampZVariationMm: number;
 }
 
 export interface GCodeSegment {

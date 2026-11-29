@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GCodeSegment, PlotterConfig, StampInstance } from '../types';
+import { computeStampPressureZOffset } from '../contourSpiralEngine';
 import { Play, Pause, RotateCcw, ZoomIn, ZoomOut, Maximize2, Eye, EyeOff } from 'lucide-react';
 import spec from '../../data/stamp_geometry_spec.json';
 
@@ -225,20 +226,40 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
       ctx.restore();
     }
 
-    // 2. Pen Draw G1 lines
+    // 2. Pen Draw G1 lines (with realistic stamp Z-pressure / distance visualization when stampEffectEnabled is active)
     ctx.save();
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = Math.max(1.3, 0.25 * view.pxPerMm);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.beginPath();
-    for (let i = 0; i < limit; i++) {
-      const seg = segments[i];
-      if (seg.type !== 'G1') continue;
-      ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
-      ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
+    const baseLineW = Math.max(1.2, 0.22 * view.pxPerMm);
+
+    if (config.stampEffectEnabled && (config.stampZVariationMm ?? 0.18) > 0.001) {
+      const maxVar = config.stampZVariationMm ?? 0.18;
+      for (let i = 0; i < limit; i++) {
+        const seg = segments[i];
+        if (seg.type !== 'G1') continue;
+        const zOff = computeStampPressureZOffset(seg.to.x, seg.to.y, maxVar);
+        const norm = Math.min(1, zOff / Math.max(0.01, maxVar));
+        // Higher Z distance = lighter ink alpha & slightly thinner line (organic rubber stamp texture without lifting pen)
+        const alpha = Math.max(0.28, 1 - norm * 0.68);
+        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = Math.max(0.7, baseLineW * (1 - norm * 0.45));
+        ctx.beginPath();
+        ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
+        ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = baseLineW;
+      ctx.beginPath();
+      for (let i = 0; i < limit; i++) {
+        const seg = segments[i];
+        if (seg.type !== 'G1') continue;
+        ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
+        ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
+        }
+      ctx.stroke();
     }
-    ctx.stroke();
     ctx.restore();
 
     // 3. Animated pen tip cursor

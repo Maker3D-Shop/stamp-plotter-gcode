@@ -1,6 +1,12 @@
 import opentype, { Font, PathCommand } from 'opentype.js';
 import { Point2D, Polyline, HatchMode, MoleculePassMode, StampInstance, PlotterConfig, GCodeResult, GCodeSegment } from './types';
 import { buildBambuA1StartSequence } from './bambuA1StartGcode';
+import {
+  applyGlyphThinning,
+  computeStampPressureZOffset,
+  generateContinuousContourSpiralForGlyph,
+  makeSolidSpiralDotPolyline,
+} from './contourSpiralEngine';
 import spec from '../data/stamp_geometry_spec.json';
 
 export interface LoadedFonts {
@@ -172,8 +178,18 @@ export function buildTextContours(
   tolMm: number,
   fixedCapUnits?: number,
   fixedTopYUnits?: number
-): { contours: Point2D[][]; minX: number; minY: number; maxX: number; maxY: number; capUnits: number; topYUnits: number } {
+): {
+  contours: Point2D[][];
+  glyphGroups: Point2D[][][];
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  capUnits: number;
+  topYUnits: number;
+} {
   const allRawContours: Point2D[][] = [];
+  const rawGlyphGroups: Point2D[][][] = [];
   let cursorX = 0;
 
   // Approximate unitScale for subdivision tolerance & tracking
@@ -197,6 +213,9 @@ export function buildTextContours(
       y: pt.y,
     }));
     allRawContours.push(...glyphContours);
+    if (glyphContours.length > 0) {
+      rawGlyphGroups.push(glyphContours);
+    }
 
     const adv = (glyph.advanceWidth || 0) * scaleX;
     cursorX += adv + (i < glyphs.length - 1 ? trackingUnits : 0);
@@ -212,7 +231,16 @@ export function buildTextContours(
     }
   }
   if (!isFinite(rawMinX) || rawMaxY <= rawMinY) {
-    return { contours: [], minX: 0, minY: 0, maxX: 0, maxY: 0, capUnits: refCap, topYUnits: 0 };
+    return {
+      contours: [],
+      glyphGroups: [],
+      minX: 0,
+      minY: 0,
+      maxX: 0,
+      maxY: 0,
+      capUnits: refCap,
+      topYUnits: 0,
+    };
   }
 
   const capUnits = fixedCapUnits ?? (rawMaxY - rawMinY);
@@ -223,6 +251,7 @@ export function buildTextContours(
   const exactTrackingUnits = trackingMm / unitScale;
   if (Math.abs(exactTrackingUnits - trackingUnits) > 0.01 && glyphs.length > 1) {
     allRawContours.length = 0;
+    rawGlyphGroups.length = 0;
     cursorX = 0;
     for (let i = 0; i < glyphs.length; i++) {
       const glyph = glyphs[i];
@@ -237,16 +266,22 @@ export function buildTextContours(
         y: pt.y,
       }));
       allRawContours.push(...glyphContours);
+      if (glyphContours.length > 0) {
+        rawGlyphGroups.push(glyphContours);
+      }
       const adv = (glyph.advanceWidth || 0) * scaleX;
       cursorX += adv + (i < glyphs.length - 1 ? exactTrackingUnits : 0);
     }
   }
 
-  const scaledContours = allRawContours.map((c) =>
-    c.map((p) => ({
-      x: (p.x - rawMinX) * unitScale,
-      y: (p.y - topYUnits) * unitScale,
-    }))
+  const scalePt = (p: Point2D): Point2D => ({
+    x: (p.x - rawMinX) * unitScale,
+    y: (p.y - topYUnits) * unitScale,
+  });
+
+  const scaledContours = allRawContours.map((c) => c.map(scalePt));
+  const scaledGlyphGroups = rawGlyphGroups.map((grp) =>
+    grp.map((c) => c.map(scalePt))
   );
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -259,7 +294,16 @@ export function buildTextContours(
     }
   }
 
-  return { contours: scaledContours, minX, minY, maxX, maxY, capUnits, topYUnits };
+  return {
+    contours: scaledContours,
+    glyphGroups: scaledGlyphGroups,
+    minX,
+    minY,
+    maxX,
+    maxY,
+    capUnits,
+    topYUnits,
+  };
 }
 
 /**
@@ -421,10 +465,9 @@ export function buildSerotoninMolecule(passMode: MoleculePassMode): Polyline[] {
     polylines.push({ points: offsetOpenPolyline(ethPts, 0.22), closed: false, kind: 'molecule', group: 'molecule' });
   }
 
-  // 5. Concentric circles at -OH and -NH2 terminals (r = 0.28 mm and r = 0.12 mm, matching golden G-code)
+  // 5. Solid filled spiral dots at -OH and -NH2 terminals (r = 0.36 mm spiraling continuously down to r = 0.00 mm so there is NEVER a hole in the middle!)
   for (const term of [mol.oh_terminal_dot_mm, mol.nh2_terminal_dot_mm]) {
-    polylines.push(makeCirclePolyline(term.cx, term.cy, 0.28, 16));
-    polylines.push(makeCirclePolyline(term.cx, term.cy, 0.12, 16));
+    polylines.push(makeSolidSpiralDotPolyline(term.cx, term.cy, 0.36, 0.13));
   }
 
   return polylines;
@@ -440,7 +483,8 @@ export function buildSingleStampLocalGeometry(
   hatchSpacingMm: number,
   hatchAngleDeg: number,
   bezierToleranceMm: number,
-  moleculePassMode: MoleculePassMode
+  moleculePassMode: MoleculePassMode,
+  letterThinningMm = 0.09
 ): {
   polylines: Polyline[];
   glyphContours: Point2D[][][];
@@ -480,30 +524,43 @@ export function buildSingleStampLocalGeometry(
       dx = posMode.centerX - rawCenterX;
     }
 
-    const shiftedContours = raw.contours.map((c) =>
-      c.map((p) => ({ x: p.x + dx, y: p.y + dy }))
-    );
+    // Process LETTER BY LETTER (glyph by glyph) so the pen finishes each letter completely before moving to the next letter!
+    for (const glyphGrp of raw.glyphGroups) {
+      const shiftedGlyph = glyphGrp.map((c) =>
+        c.map((p) => ({ x: p.x + dx, y: p.y + dy }))
+      );
 
-    glyphContours.push(shiftedContours);
+      // Apply wall thinning to compensate for physical pen tip width
+      const thinnedGlyph = applyGlyphThinning(shiftedGlyph, letterThinningMm);
+      glyphContours.push(thinnedGlyph);
 
-    // Add contours if mode includes contour
-    if (hatchMode === 'apenas_contorno' || hatchMode === 'contorno_mais_hatch') {
-      for (const c of shiftedContours) {
-        if (c.length >= 3) {
-          const closedPts = [...c, { ...c[0] }];
-          polylines.push({
-            points: closedPts,
-            closed: true,
-            kind: 'contour',
-          });
+      if (hatchMode === 'contorno_concentrico_continuo') {
+        // Continuous concentric contour spiral per letter (e.g., smaller and smaller V's without lifting the pen!)
+        const spiralPolys = generateContinuousContourSpiralForGlyph(
+          shiftedGlyph,
+          hatchSpacingMm,
+          letterThinningMm
+        );
+        polylines.push(...spiralPolys);
+      } else {
+        // Traditional modes (contour + scanline hatch, contour only, hatch only), also grouped letter-by-letter
+        if (hatchMode === 'apenas_contorno' || hatchMode === 'contorno_mais_hatch') {
+          for (const c of thinnedGlyph) {
+            if (c.length >= 3) {
+              const closedPts = [...c, { ...c[0] }];
+              polylines.push({
+                points: closedPts,
+                closed: true,
+                kind: 'contour',
+              });
+            }
+          }
+        }
+        if (hatchMode === 'apenas_hatch' || hatchMode === 'contorno_mais_hatch') {
+          const hatches = generateScanlineHatch(thinnedGlyph, hatchSpacingMm, -hatchAngleDeg);
+          polylines.push(...hatches);
         }
       }
-    }
-
-    // Add scanline hatch if mode includes hatch (note: hatch angle in plotter Y-up is +45°, which in local Y-down is -45°)
-    if (hatchMode === 'apenas_hatch' || hatchMode === 'contorno_mais_hatch') {
-      const hatches = generateScanlineHatch(shiftedContours, hatchSpacingMm, -hatchAngleDeg);
-      polylines.push(...hatches);
     }
   };
 
@@ -676,7 +733,8 @@ export function generateCompletePlotterOutput(
       config.hatchSpacingMm,
       config.hatchAngleDeg,
       config.bezierToleranceMm,
-      config.moleculePassMode
+      config.moleculePassMode,
+      config.letterThinningMm ?? 0.09
     );
 
     const mappedPolylines: Polyline[] = localGeom.polylines.map((poly) => ({
@@ -689,9 +747,11 @@ export function generateCompletePlotterOutput(
       y: stamp.yMm + config.penOffsetYMm,
     };
 
-    const finalPolys = config.optimizeNearestNeighbor
-      ? optimizePolylinesNearestNeighbor(mappedPolylines, startOrigin)
-      : mappedPolylines;
+    // In continuous concentric contour mode, polylines are already ordered letter-by-letter continuously!
+    const finalPolys =
+      config.optimizeNearestNeighbor && config.hatchMode !== 'contorno_concentrico_continuo'
+        ? optimizePolylinesNearestNeighbor(mappedPolylines, startOrigin)
+        : mappedPolylines;
 
     allPlotterPolylines.push(...finalPolys);
 
@@ -799,9 +859,14 @@ export function generateCompletePlotterOutput(
     penLifts++;
   };
 
-  const emitPenDown = () => {
+  const emitPenDown = (pt?: Point2D) => {
     if (config.penMode === 'z_axis') {
-      lines.push(`G1 Z${config.zPenDownMm.toFixed(2)} F${config.feedrateZMmMin}`);
+      const zWave =
+        config.stampEffectEnabled && pt
+          ? computeStampPressureZOffset(pt.x, pt.y, config.stampZVariationMm ?? 0.18)
+          : 0;
+      const targetZ = config.zPenDownMm + zWave;
+      lines.push(`G1 Z${targetZ.toFixed(3)} F${config.feedrateZMmMin}`);
     } else {
       lines.push(config.servoCmdDown);
       if (config.dwellMs > 0) lines.push(`G4 P${(config.dwellMs / 1000).toFixed(3)}`);
@@ -826,10 +891,28 @@ export function generateCompletePlotterOutput(
     });
     currPt = startPt;
 
-    emitPenDown();
+    emitPenDown(startPt);
     for (let i = 1; i < poly.points.length; i++) {
       const nextPt = poly.points[i];
-      lines.push(`G1 X${nextPt.x.toFixed(3)} Y${nextPt.y.toFixed(3)} F${config.feedrateDrawMmMin}`);
+      if (
+        config.penMode === 'z_axis' &&
+        config.stampEffectEnabled &&
+        (config.stampZVariationMm ?? 0.18) > 0.001
+      ) {
+        const zWave = computeStampPressureZOffset(
+          nextPt.x,
+          nextPt.y,
+          config.stampZVariationMm ?? 0.18
+        );
+        const targetZ = config.zPenDownMm + zWave;
+        lines.push(
+          `G1 X${nextPt.x.toFixed(3)} Y${nextPt.y.toFixed(3)} Z${targetZ.toFixed(3)} F${config.feedrateDrawMmMin}`
+        );
+      } else {
+        lines.push(
+          `G1 X${nextPt.x.toFixed(3)} Y${nextPt.y.toFixed(3)} F${config.feedrateDrawMmMin}`
+        );
+      }
       const dDraw = dist(currPt, nextPt);
       drawDistanceMm += dDraw;
       segments.push({
@@ -919,7 +1002,8 @@ export function generateCompletePlotterOutput(
       config.hatchSpacingMm,
       config.hatchAngleDeg,
       config.bezierToleranceMm,
-      config.moleculePassMode
+      config.moleculePassMode,
+      config.letterThinningMm ?? 0.09
     );
     const localPaths: string[] = [];
     for (const poly of localGeom.polylines) {

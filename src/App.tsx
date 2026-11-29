@@ -45,7 +45,7 @@ const PAPER_PRESETS = [
 
 const STORAGE_KEY_STAMPS = 'stamp_plotter_saved_stamps_v2';
 const STORAGE_KEY_SELECTED_ID = 'stamp_plotter_saved_selected_id_v2';
-const STORAGE_KEY_CONFIG = 'stamp_plotter_saved_config_v2';
+const STORAGE_KEY_CONFIG = 'stamp_plotter_saved_config_v3';
 const STORAGE_KEY_FILENAME = 'stamp_plotter_saved_filename_v2';
 
 export function App() {
@@ -125,12 +125,15 @@ export function App() {
     penOffsetXMm: 0.0,
     penOffsetYMm: 0.0,
     globalScalePct: 100,
-    hatchMode: 'contorno_mais_hatch',
-    hatchSpacingMm: spec.parametros_hatch_padrao.espacamento_mm,
+    hatchMode: 'contorno_concentrico_continuo',
+    hatchSpacingMm: 0.18,
     hatchAngleDeg: spec.parametros_hatch_padrao.angulo_graus,
     bezierToleranceMm: spec.parametros_hatch_padrao.tolerancia_curva_bezier_mm,
     moleculePassMode: 'single',
     optimizeNearestNeighbor: true,
+    letterThinningMm: 0.11,
+    stampEffectEnabled: true,
+    stampZVariationMm: 0.18,
   };
 
   const [config, setConfig] = useState<PlotterConfig>(() => {
@@ -741,14 +744,19 @@ export function App() {
 
               {/* 2. Vector & Scanline Hatch Parameters */}
               <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
-                  2. Motor Vetorial, Hachura (Hatch) & Molécula
-                </h2>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                    2. Escrita em Contorno Contínuo, Parede das Letras & Efeito Carimbo
+                  </h2>
+                  <span className="text-[10px] font-mono text-emerald-400">
+                    Bolinhas -OH/-NH2 100% Sólidas
+                  </span>
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] text-slate-400 mb-1">
-                      Modo de Preenchimento das Letras
+                      Modo de Escrita e Preenchimento das Letras
                     </label>
                     <select
                       value={config.hatchMode}
@@ -760,17 +768,22 @@ export function App() {
                       }
                       className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                     >
-                      <option value="contorno_mais_hatch">
-                        Contorno + Hatch (Padrão)
+                      <option value="contorno_concentrico_continuo">
+                        ★ Contorno Concêntrico Contínuo (Letra a Letra sem levantar)
                       </option>
-                      <option value="apenas_contorno">Apenas Contorno</option>
+                      <option value="contorno_mais_hatch">
+                        Contorno + Hatch 45° (Golden Clássico)
+                      </option>
+                      <option value="apenas_contorno">
+                        Apenas Contorno Externo/Interno Fino
+                      </option>
                       <option value="apenas_hatch">Apenas Hatch</option>
                     </select>
                   </div>
 
                   <div>
                     <label className="block text-[11px] text-slate-400 mb-1">
-                      Molécula de Serotonina
+                      Molécula de Serotonina (Terminais Espiral Sólida)
                     </label>
                     <select
                       value={config.moleculePassMode}
@@ -783,7 +796,7 @@ export function App() {
                       className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                     >
                       <option value="single">
-                        Passada Simples Centerline (Golden)
+                        Passada Simples + Bolinhas Espiral Sólida
                       </option>
                       <option value="double">
                         Passada Dupla (Offset 0.25 mm)
@@ -792,16 +805,127 @@ export function App() {
                   </div>
                 </div>
 
+                {/* Letter Wall Thinning Slider (Afinar parede das letras) */}
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300 font-medium">
+                      Afinar Parede das Letras (Compensação da Ponta da Caneta):
+                    </span>
+                    <span className="font-mono font-bold text-sky-400">
+                      -{(config.letterThinningMm ?? 0.11).toFixed(2)} mm
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min="0.00"
+                      max="0.24"
+                      step="0.01"
+                      value={config.letterThinningMm ?? 0.11}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          letterThinningMm: Number(e.target.value),
+                        }))
+                      }
+                      className="flex-1 accent-sky-500 cursor-pointer"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.00"
+                      max="0.25"
+                      value={config.letterThinningMm ?? 0.11}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          letterThinningMm: Number(e.target.value),
+                        }))
+                      }
+                      className="w-18 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white text-right"
+                    />
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    Recua a parede externa/interna da fonte para dentro para que a espessura da tinta da caneta não deixe as letras grossas.
+                  </p>
+                </div>
+
+                {/* Organic Rubber Stamp Z-Distance / Pressure Effect */}
+                <div className="bg-slate-950/70 border border-amber-500/30 rounded-xl p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-amber-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={config.stampEffectEnabled ?? true}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            stampEffectEnabled: e.target.checked,
+                          }))
+                        }
+                        className="accent-amber-500 w-4 h-4"
+                      />
+                      <span>
+                        Sensação Real de Carimbo por Distância/Pressão Z (Sem levantar a caneta!)
+                      </span>
+                    </label>
+                    <span className="font-mono text-xs font-bold text-amber-400">
+                      +{(config.stampZVariationMm ?? 0.18).toFixed(2)} mm
+                    </span>
+                  </div>
+
+                  {(config.stampEffectEnabled ?? true) && (
+                    <div className="space-y-1 pt-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-slate-400">
+                          Intensidade da Variação de Distância Z:
+                        </span>
+                        <input
+                          type="range"
+                          min="0.02"
+                          max="0.50"
+                          step="0.02"
+                          value={config.stampZVariationMm ?? 0.18}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              stampZVariationMm: Number(e.target.value),
+                            }))
+                          }
+                          className="flex-1 accent-amber-500 cursor-pointer"
+                        />
+                        <input
+                          type="number"
+                          step="0.02"
+                          min="0.00"
+                          max="0.80"
+                          value={config.stampZVariationMm ?? 0.18}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              stampZVariationMm: Number(e.target.value),
+                            }))
+                          }
+                          className="w-18 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white text-right"
+                        />
+                      </div>
+                      <p className="text-[10px] text-slate-400">
+                        Modula suavemente a distância <code>G1 X.. Y.. Z..</code> durante o risco contínuo para que a ponta da caneta apoie com menos pressão em zonas orgânicas, criando falhas naturais de carimbo por distância sem levantar do papel.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>
                     <label className="block text-[11px] text-slate-400 mb-1">
-                      Espaçamento Hatch (mm)
+                      Passo entre Contornos (mm)
                     </label>
                     <input
                       type="number"
-                      step="0.05"
+                      step="0.02"
                       min="0.10"
-                      max="2.0"
+                      max="1.0"
                       value={config.hatchSpacingMm}
                       onChange={(e) =>
                         setConfig((prev) => ({
