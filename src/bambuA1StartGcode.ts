@@ -22,6 +22,79 @@ export function buildBambuA1StartSequence(
 ): string[] {
   const lines: string[] = [];
 
+  if (config.homeMode === 'BAMBU_A1_SAFE_QUICK') {
+    lines.push('M104 S0 ; Plotter 2D: bico frio');
+    lines.push('M140 S0 ; Plotter 2D: mesa fria');
+    if (config.playBambuStartSound) {
+      lines.push(';=====start printer sound ===================');
+      lines.push('M17');
+      lines.push('M400 S1');
+      lines.push('M1006 S1');
+      lines.push('M1006 A0 B10 L100 C37 D10 M60 E37 F10 N60');
+      lines.push('M1006 A0 B10 L100 C41 D10 M60 E41 F10 N60');
+      lines.push('M1006 A0 B10 L100 C44 D10 M60 E44 F10 N60');
+      lines.push('M1006 W');
+      lines.push(';=====start printer sound ===================');
+    }
+    lines.push(';===== SAFE QUICK HOMING A1 =====');
+    lines.push('');
+    lines.push('G90');
+    lines.push('');
+    lines.push('; 1. Levantar Z');
+    lines.push('G91');
+    lines.push('G1 Z5 F1200');
+    lines.push('G90');
+    lines.push('');
+    lines.push('; 2. Referenciar X');
+    lines.push('G28 X');
+    lines.push('');
+    lines.push('; 3. Referenciar Y');
+    lines.push('G28 Y');
+    lines.push('');
+    lines.push('; 4. Posicionar no centro');
+    lines.push('G1 X128 Y128 F12000');
+    lines.push('M400');
+    lines.push('');
+    lines.push('; 5. Ir para regiao traseira de limpeza');
+    lines.push('G1 Y250 F6000');
+    lines.push('M400');
+    lines.push('');
+    lines.push('; 6. Preparar deteccao de Z');
+    lines.push('; ATENCAO: manter a rotina original de deteccao');
+    lines.push('; de contato do bico da Bambu Lab A1.');
+    lines.push('M1002 gcode_claim_action : 13');
+    lines.push('G0 X128 F30000');
+    lines.push('G0 Y254 F3000');
+    lines.push('G91');
+    lines.push('G1 Z-5 F1200');
+    lines.push('G90');
+    lines.push('G28 Z P0 T140 ; home z with low precision (rotina original de contato A1)');
+    lines.push('M1002 judge_flag build_plate_detect_flag');
+    lines.push('M622 S1');
+    lines.push('  G39.4');
+    lines.push('  G90');
+    lines.push('  G1 Z5 F1200');
+    lines.push('M623');
+    lines.push('');
+    lines.push('; 7. Levantar Z apos a referencia');
+    lines.push('G91');
+    lines.push('G1 Z5 F1200');
+    lines.push('G90');
+    lines.push('');
+    lines.push('M400');
+    if (config.bambuTexturedPeiOffset) {
+      lines.push('G29.1 Z-0.02 ; for Textured PEI Plate');
+    }
+    lines.push('M960 S1 P0 ; turn off laser');
+    lines.push('M960 S2 P0 ; turn off laser');
+    lines.push('M106 S0 ; turn off fan');
+    lines.push('M975 S1 ; turn on mech mode supression');
+    lines.push('M211 X0 Y0 Z0 ; turn off soft endstop');
+    lines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin} ; Sobe caneta para altura segura (${config.zSafeTravelMm.toFixed(2)}mm)`);
+    lines.push(';===== END SAFE HOMING =====');
+    return lines;
+  }
+
   lines.push(';===== machine: A1 =========================');
   lines.push(';===== date: 20260513 ==================');
   lines.push('G392 S0');

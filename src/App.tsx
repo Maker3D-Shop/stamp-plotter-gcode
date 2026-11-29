@@ -50,6 +50,7 @@ export function App() {
   const [showTravelG0, setShowTravelG0] = useState<boolean>(true);
   const [copiedGcode, setCopiedGcode] = useState<boolean>(false);
   const [isDirectSendOpen, setIsDirectSendOpen] = useState<boolean>(false);
+  const [customFileName, setCustomFileName] = useState<string>('');
 
   // Default stamp: Golden Reference 07 OUT. 2026 at X=50, Y=50
   const [stamps, setStamps] = useState<StampInstance[]>([
@@ -81,7 +82,7 @@ export function App() {
     bedHeightMm: defaultPreset.area_util_mm.y,
     penMode: 'z_axis',
     autoHomeBeforePlot: true,
-    homeMode: 'BAMBU_A1_NATIVE_PLOTTER',
+    homeMode: 'BAMBU_A1_SAFE_QUICK',
     playBambuStartSound: true,
     bambuTexturedPeiOffset: true,
     zPenUpMm: defaultPreset.z_pen_up_mm ?? 5.0,
@@ -249,14 +250,22 @@ export function App() {
     URL.revokeObjectURL(url);
   };
 
-  const fileSlug = useMemo(() => {
+  const defaultFileBaseName = useMemo(() => {
     const active = stamps.filter((s) => s.enabled);
     if (active.length === 1) {
       const s = active[0];
-      return `${s.dezenaDia}${s.unidadeDia}_${s.mes.replace('.', '')}_${s.ano}`;
+      return `carimbo_${s.dezenaDia}${s.unidadeDia}_${s.mes.replace('.', '')}_${s.ano}`;
     }
-    return `lote_${active.length}_vistos`;
+    return `carimbo_lote_${active.length}_vistos`;
   }, [stamps]);
+
+  const effectiveFileBaseName = useMemo(() => {
+    const cleaned = customFileName
+      .trim()
+      .replace(/\.(gcode\.3mf|gcode|3mf|svg)$/i, '')
+      .replace(/[<>:"/\\|?*]+/g, '_');
+    return cleaned || defaultFileBaseName;
+  }, [customFileName, defaultFileBaseName]);
 
   if (fontError) {
     return (
@@ -877,6 +886,31 @@ export function App() {
                           onClick={() =>
                             setConfig((prev) => ({
                               ...prev,
+                              homeMode: 'BAMBU_A1_SAFE_QUICK',
+                            }))
+                          }
+                          className={`px-2.5 py-2 rounded-lg border text-left text-[11px] transition sm:col-span-2 ${
+                            config.homeMode === 'BAMBU_A1_SAFE_QUICK'
+                              ? 'bg-emerald-500/20 border-emerald-500 text-white font-semibold shadow'
+                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="font-mono text-emerald-300 flex items-center justify-between">
+                            <span>★ SAFE QUICK HOMING A1 (Recomendado — 7 Passos)</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                              Padrão A1
+                            </span>
+                          </div>
+                          <div className="text-[10px] opacity-85 mt-0.5">
+                            1. Sobe Z (+5mm) → 2. G28 X → 3. G28 Y → 4. Centro (X128 Y128) → 5. Traseira (Y250) → 6. Detecção Original Z A1 (G28 Z P0 + G39.4) → 7. Sobe Z (+5mm / Z Safe)
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
                               homeMode: 'BAMBU_A1_NATIVE_PLOTTER',
                             }))
                           }
@@ -887,10 +921,10 @@ export function App() {
                           }`}
                         >
                           <div className="font-mono text-sky-300">
-                            1. A1 Oficial Plotter (Recomendado)
+                            2. A1 Oficial Start (20260513)
                           </div>
                           <div className="text-[10px] opacity-85 mt-0.5">
-                            Som M1006 + Avoid Endstop G380 + Cog Noise M982.2 + Homing A1 (G28 X / X128 Y254 / G28 Z P0) + Detect Plate G39.4 (Sem purgar nem esfregar caneta)
+                            Avoid Endstop G380 + Cog Noise M982.2 + Homing A1 + Detect Plate G39.4
                           </div>
                         </button>
 
@@ -909,10 +943,10 @@ export function App() {
                           }`}
                         >
                           <div className="font-mono text-indigo-300">
-                            2. A1 Completo + Mech Mode + G29 ABL
+                            3. A1 Completo + Mech Mode + G29 ABL
                           </div>
                           <div className="text-[10px] opacity-85 mt-0.5">
-                            Inclui também teste de ressonância M970.3/M974 e nivelamento G29 A1 na área do carimbo (Bico/Mesa S0)
+                            Inclui teste de ressonância M970.3/M974 e nivelamento G29 A1 na área do carimbo
                           </div>
                         </button>
 
@@ -928,7 +962,7 @@ export function App() {
                           }`}
                         >
                           <div className="font-mono text-emerald-300">
-                            3. Homing Rápido (G0 Z{config.zSafeTravelMm} → G28 X Y → G28 Z)
+                            4. Homing Genérico (G0 Z{config.zSafeTravelMm} → G28 X Y → G28 Z)
                           </div>
                         </button>
 
@@ -944,12 +978,13 @@ export function App() {
                           }`}
                         >
                           <div className="font-mono text-amber-300">
-                            4. Homing Apenas X/Y (Mantém Zero Z da Caneta)
+                            5. Homing Apenas X/Y (Mantém Zero Z da Caneta)
                           </div>
                         </button>
                       </div>
 
-                      {(config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' ||
+                      {(config.homeMode === 'BAMBU_A1_SAFE_QUICK' ||
+                        config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' ||
                         config.homeMode === 'BAMBU_A1_FULL_RAW') && (
                         <div className="flex flex-wrap items-center gap-4 pt-1.5 border-t border-slate-800/80 text-[11px] text-slate-300">
                           <label className="flex items-center gap-1.5 cursor-pointer">
@@ -1289,14 +1324,48 @@ export function App() {
               </section>
 
               {/* 4. Export & Direct Send Buttons */}
-              <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
-                    4. Envio Direto (Bambu Lab A1) & Exportação
+                    4. Renomear Arquivo, Envio Direto (Bambu Lab A1) & Exportação
                   </h2>
                   <span className="text-[11px] font-mono text-sky-400">
                     Wi-Fi LAN / .gcode.3mf / USB
                   </span>
+                </div>
+
+                {/* Custom Filename Input Box */}
+                <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-semibold text-slate-300">
+                      Nome do Arquivo para Salvar / Enviar para a A1:
+                    </label>
+                    {customFileName && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomFileName('')}
+                        className="text-[10px] text-indigo-400 hover:text-indigo-300 underline"
+                      >
+                        Restaurar nome automático
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={customFileName}
+                      onChange={(e) => setCustomFileName(e.target.value)}
+                      placeholder={defaultFileBaseName}
+                      className="flex-1 bg-slate-900 border border-slate-700 focus:border-indigo-500 rounded-lg px-3 py-1.5 text-xs font-mono text-white focus:outline-none"
+                    />
+                    <span className="text-[11px] font-mono text-slate-400 bg-slate-900 border border-slate-800 px-2.5 py-1.5 rounded-lg shrink-0">
+                      .gcode / .gcode.3mf
+                    </span>
+                  </div>
+                  <div className="text-[10px] font-mono text-emerald-400">
+                    Arquivo final: <strong>{effectiveFileBaseName}.gcode</strong> |{' '}
+                    <strong>{effectiveFileBaseName}.gcode.3mf</strong>
+                  </div>
                 </div>
 
                 {/* Primary Direct Send + Native Bambu .gcode.3mf Row */}
@@ -1314,13 +1383,13 @@ export function App() {
                       const blob = await buildBambuGcode3mf(
                         result.gcode,
                         result.segments,
-                        `carimbo_${fileSlug}`,
+                        effectiveFileBaseName,
                         result.stats.estimatedTimeSec
                       );
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
                       a.href = url;
-                      a.download = `carimbo_${fileSlug}.gcode.3mf`;
+                      a.download = `${effectiveFileBaseName}.gcode.3mf`;
                       document.body.appendChild(a);
                       a.click();
                       document.body.removeChild(a);
@@ -1339,7 +1408,7 @@ export function App() {
                     onClick={() =>
                       downloadFile(
                         result.gcode,
-                        `carimbo_${fileSlug}.gcode`,
+                        `${effectiveFileBaseName}.gcode`,
                         'text/plain;charset=utf-8'
                       )
                     }
@@ -1353,7 +1422,7 @@ export function App() {
                     onClick={() =>
                       downloadFile(
                         result.dryRunGcode,
-                        `dry_run_${fileSlug}.gcode`,
+                        `dry_run_${effectiveFileBaseName}.gcode`,
                         'text/plain;charset=utf-8'
                       )
                     }
@@ -1368,7 +1437,7 @@ export function App() {
                     onClick={() =>
                       downloadFile(
                         result.svg,
-                        `carimbo_${fileSlug}_1to1.svg`,
+                        `${effectiveFileBaseName}_1to1.svg`,
                         'image/svg+xml;charset=utf-8'
                       )
                     }
@@ -1456,7 +1525,7 @@ export function App() {
                       Inspeção de Código G-Code ({result.stats.totalLines} linhas)
                     </span>
                     <span className="text-[11px] font-mono text-slate-400">
-                      carimbo_{fileSlug}.gcode
+                      {effectiveFileBaseName}.gcode
                     </span>
                   </div>
                   <button
@@ -1496,7 +1565,9 @@ export function App() {
           isOpen={isDirectSendOpen}
           onClose={() => setIsDirectSendOpen(false)}
           result={result}
-          fileSlug={fileSlug}
+          fileSlug={effectiveFileBaseName}
+          customFileName={customFileName}
+          onChangeCustomFileName={setCustomFileName}
         />
       )}
     </div>

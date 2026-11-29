@@ -751,7 +751,9 @@ export function generateCompletePlotterOutput(
   if (config.penMode === 'z_axis') {
     if (
       config.autoHomeBeforePlot &&
-      (config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' || config.homeMode === 'BAMBU_A1_FULL_RAW')
+      (config.homeMode === 'BAMBU_A1_SAFE_QUICK' ||
+        config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' ||
+        config.homeMode === 'BAMBU_A1_FULL_RAW')
     ) {
       lines.push(...buildBambuA1StartSequence(config, minX, minY, wBox, hBox));
     } else {
@@ -872,7 +874,9 @@ export function generateCompletePlotterOutput(
   if (config.penMode === 'z_axis') {
     if (
       config.autoHomeBeforePlot &&
-      (config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' || config.homeMode === 'BAMBU_A1_FULL_RAW')
+      (config.homeMode === 'BAMBU_A1_SAFE_QUICK' ||
+        config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' ||
+        config.homeMode === 'BAMBU_A1_FULL_RAW')
     ) {
       dryLines.push(...buildBambuA1StartSequence(config, minX, minY, wBox, hBox));
     } else {

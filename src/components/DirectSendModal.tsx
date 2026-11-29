@@ -26,6 +26,8 @@ interface DirectSendModalProps {
   onClose: () => void;
   result: GCodeResult;
   fileSlug: string;
+  customFileName?: string;
+  onChangeCustomFileName?: (val: string) => void;
   isDryRun?: boolean;
 }
 
@@ -34,6 +36,8 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
   onClose,
   result,
   fileSlug,
+  customFileName,
+  onChangeCustomFileName,
 }) => {
   const [mode, setMode] = useState<'bambu_lan' | 'bambu_3mf' | 'web_serial'>('bambu_lan');
   const [payloadType, setPayloadType] = useState<'plot' | 'dry_run'>('plot');
@@ -75,7 +79,7 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
 
   const activeGcode = payloadType === 'plot' ? result.gcode : result.dryRunGcode;
   const activeFilenameBase =
-    payloadType === 'plot' ? `carimbo_${fileSlug}` : `dry_run_${fileSlug}`;
+    payloadType === 'plot' ? fileSlug : `dry_run_${fileSlug}`;
 
   const updateBambuConfig = (patch: Partial<BambuLanConfig>) => {
     setBambuConfig((prev) => {
@@ -327,33 +331,53 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
           </button>
         </div>
 
-        {/* Payload Selector: Plotagem Completa vs Dry Run (Enquadramento) */}
-        <div className="px-5 pt-3.5 pb-2 bg-slate-900/60 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-300">
-            O que deseja enviar agora?
-          </span>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setPayloadType('plot')}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-                payloadType === 'plot'
-                  ? 'bg-indigo-600 text-white border-indigo-500'
-                  : 'bg-slate-950 text-slate-400 border-slate-800'
-              }`}
-            >
-              Plotagem Completa ({result.stats.totalStrokes} traços)
-            </button>
-            <button
-              onClick={() => setPayloadType('dry_run')}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-                payloadType === 'dry_run'
-                  ? 'bg-amber-600 text-white border-amber-500'
-                  : 'bg-slate-950 text-slate-400 border-slate-800'
-              }`}
-            >
-              Dry Run / Enquadramento (Caneta Alta Z=5mm)
-            </button>
+        {/* Payload Selector: Plotagem Completa vs Dry Run + Renomear Arquivo */}
+        <div className="px-5 pt-3.5 pb-3 bg-slate-900/60 border-b border-slate-800 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-300">
+              O que deseja enviar agora?
+            </span>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setPayloadType('plot')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
+                  payloadType === 'plot'
+                    ? 'bg-indigo-600 text-white border-indigo-500'
+                    : 'bg-slate-950 text-slate-400 border-slate-800'
+                }`}
+              >
+                Plotagem Completa ({result.stats.totalStrokes} traços)
+              </button>
+              <button
+                onClick={() => setPayloadType('dry_run')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
+                  payloadType === 'dry_run'
+                    ? 'bg-amber-600 text-white border-amber-500'
+                    : 'bg-slate-950 text-slate-400 border-slate-800'
+                }`}
+              >
+                Dry Run / Enquadramento (Caneta Alta Z=5mm)
+              </button>
+            </div>
           </div>
+
+          {onChangeCustomFileName && (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-400 whitespace-nowrap">
+                Nome do Arquivo:
+              </span>
+              <input
+                type="text"
+                value={customFileName || ''}
+                onChange={(e) => onChangeCustomFileName(e.target.value)}
+                placeholder={fileSlug}
+                className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs font-mono text-white"
+              />
+              <span className="text-[11px] font-mono text-emerald-400">
+                {activeFilenameBase}.gcode.3mf
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Mode Tabs */}
