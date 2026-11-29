@@ -1,5 +1,6 @@
 import opentype, { Font, PathCommand } from 'opentype.js';
 import { Point2D, Polyline, HatchMode, MoleculePassMode, StampInstance, PlotterConfig, GCodeResult, GCodeSegment } from './types';
+import { buildBambuA1StartSequence } from './bambuA1StartGcode';
 import spec from '../data/stamp_geometry_spec.json';
 
 export interface LoadedFonts {
@@ -744,20 +745,30 @@ export function generateCompletePlotterOutput(
   lines.push('G21 ; Unidades em milimetros');
   lines.push('G90 ; Coordenadas absolutas');
 
+  const wBox = Math.max(0, maxX - minX);
+  const hBox = Math.max(0, maxY - minY);
+
   if (config.penMode === 'z_axis') {
-    lines.push('M104 S0 ; Garante bico desligado');
-    lines.push('M140 S0 ; Garante mesa desligada');
-    if (config.autoHomeBeforePlot && config.homeMode !== 'NONE') {
-      lines.push('; --- Sequencia de Homing Inicial (Bambu Lab A1 / Plotter) ---');
-      lines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin} ; Sobe eixo Z antes do Homing para proteger a caneta`);
-      if (config.homeMode === 'G28_SAFE_Z') {
-        lines.push('G28 X Y ; Faz Homing de X e Y primeiro');
-        lines.push('G28 Z ; Faz Homing do eixo Z');
-      } else {
-        lines.push('G28 X Y ; Faz Homing apenas de X e Y (mantem Z calibrado na caneta)');
+    if (
+      config.autoHomeBeforePlot &&
+      (config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' || config.homeMode === 'BAMBU_A1_FULL_RAW')
+    ) {
+      lines.push(...buildBambuA1StartSequence(config, minX, minY, wBox, hBox));
+    } else {
+      lines.push('M104 S0 ; Garante bico desligado');
+      lines.push('M140 S0 ; Garante mesa desligada');
+      if (config.autoHomeBeforePlot && config.homeMode !== 'NONE') {
+        lines.push('; --- Sequencia de Homing Inicial (Bambu Lab A1 / Plotter) ---');
+        lines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin} ; Sobe eixo Z antes do Homing para proteger a caneta`);
+        if (config.homeMode === 'G28_SAFE_Z') {
+          lines.push('G28 X Y ; Faz Homing de X e Y primeiro');
+          lines.push('G28 Z ; Faz Homing do eixo Z');
+        } else {
+          lines.push('G28 X Y ; Faz Homing apenas de X e Y (mantem Z calibrado na caneta)');
+        }
       }
+      lines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin} ; Sobe caneta para altura segura (${config.zSafeTravelMm.toFixed(2)}mm)`);
     }
-    lines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin} ; Sobe caneta para altura segura (${config.zSafeTravelMm.toFixed(2)}mm)`);
   } else {
     lines.push(`${config.servoCmdUp} ; Levanta caneta (Servo)`);
     lines.push(`G4 P${(config.dwellMs / 1000).toFixed(2)}`);
@@ -852,8 +863,6 @@ export function generateCompletePlotterOutput(
 
   // Dry Run G-code (Enquadramento sem riscar)
   const dryLines: string[] = [];
-  const wBox = Math.max(0, maxX - minX);
-  const hBox = Math.max(0, maxY - minY);
   dryLines.push('; ========================================================');
   dryLines.push(`; Dry Run (Enquadramento sem riscar) - ${dateTitle}`);
   dryLines.push(`; Area ocupada: ${wBox.toFixed(2)} x ${hBox.toFixed(2)} mm`);
@@ -861,11 +870,18 @@ export function generateCompletePlotterOutput(
   dryLines.push('G21');
   dryLines.push('G90');
   if (config.penMode === 'z_axis') {
-    dryLines.push('M104 S0');
-    dryLines.push('M140 S0');
-    if (config.autoHomeBeforePlot && config.homeMode !== 'NONE') {
-      dryLines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin}`);
-      dryLines.push(config.homeMode === 'G28_SAFE_Z' ? 'G28 X Y\nG28 Z' : 'G28 X Y');
+    if (
+      config.autoHomeBeforePlot &&
+      (config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' || config.homeMode === 'BAMBU_A1_FULL_RAW')
+    ) {
+      dryLines.push(...buildBambuA1StartSequence(config, minX, minY, wBox, hBox));
+    } else {
+      dryLines.push('M104 S0');
+      dryLines.push('M140 S0');
+      if (config.autoHomeBeforePlot && config.homeMode !== 'NONE') {
+        dryLines.push(`G0 Z${config.zSafeTravelMm.toFixed(2)} F${config.feedrateZMmMin}`);
+        dryLines.push(config.homeMode === 'G28_SAFE_Z' ? 'G28 X Y\nG28 Z' : 'G28 X Y');
+      }
     }
     dryLines.push(`G0 Z${config.zPenUpMm.toFixed(2)} F${config.feedrateZMmMin} ; Caneta levantada o tempo todo`);
   } else {

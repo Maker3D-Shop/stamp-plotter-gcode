@@ -81,7 +81,9 @@ export function App() {
     bedHeightMm: defaultPreset.area_util_mm.y,
     penMode: 'z_axis',
     autoHomeBeforePlot: true,
-    homeMode: 'G28_SAFE_Z',
+    homeMode: 'BAMBU_A1_NATIVE_PLOTTER',
+    playBambuStartSound: true,
+    bambuTexturedPeiOffset: true,
     zPenUpMm: defaultPreset.z_pen_up_mm ?? 5.0,
     zPenDownMm: defaultPreset.z_pen_down_mm ?? 0.0,
     zSafeTravelMm: defaultPreset.z_safe_travel_mm ?? 12.0,
@@ -844,7 +846,7 @@ export function App() {
                 </div>
 
                 {/* Homing Sequence Control for Bambu Lab A1 */}
-                <div className="bg-slate-950/80 border border-sky-500/30 rounded-xl p-3 space-y-2">
+                <div className="bg-slate-950/80 border border-sky-500/30 rounded-xl p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-xs font-semibold text-sky-300 cursor-pointer">
                       <input
@@ -859,50 +861,129 @@ export function App() {
                         className="accent-sky-500 w-4 h-4"
                       />
                       <span>
-                        Fazer Homing (<code>G28</code>) na Bambu Lab A1 antes de iniciar a plotagem
+                        Sistema Oficial de Início & Homing da <strong>Bambu Lab A1</strong> (<code>date: 20260513</code>)
                       </span>
                     </label>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300">
-                      Proteção de Caneta Ativa
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      Bico & Mesa 0°C (Plotter 2D)
                     </span>
                   </div>
 
                   {config.autoHomeBeforePlot && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfig((prev) => ({ ...prev, homeMode: 'G28_SAFE_Z' }))
-                        }
-                        className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition ${
-                          config.homeMode === 'G28_SAFE_Z'
-                            ? 'bg-sky-500/20 border-sky-500 text-white font-semibold'
-                            : 'bg-slate-900 border-slate-800 text-slate-400'
-                        }`}
-                      >
-                        <div className="font-mono text-sky-300">G0 Z{config.zSafeTravelMm} → G28 X Y → G28 Z</div>
-                        <div className="text-[10px] opacity-80">
-                          Homing completo (sobe Z, alinha X/Y e zera Z antes de ir para o carimbo)
-                        </div>
-                      </button>
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              homeMode: 'BAMBU_A1_NATIVE_PLOTTER',
+                            }))
+                          }
+                          className={`px-2.5 py-2 rounded-lg border text-left text-[11px] transition ${
+                            config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER'
+                              ? 'bg-sky-500/20 border-sky-500 text-white font-semibold shadow'
+                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="font-mono text-sky-300">
+                            1. A1 Oficial Plotter (Recomendado)
+                          </div>
+                          <div className="text-[10px] opacity-85 mt-0.5">
+                            Som M1006 + Avoid Endstop G380 + Cog Noise M982.2 + Homing A1 (G28 X / X128 Y254 / G28 Z P0) + Detect Plate G39.4 (Sem purgar nem esfregar caneta)
+                          </div>
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfig((prev) => ({ ...prev, homeMode: 'G28_XY_ONLY' }))
-                        }
-                        className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition ${
-                          config.homeMode === 'G28_XY_ONLY'
-                            ? 'bg-sky-500/20 border-sky-500 text-white font-semibold'
-                            : 'bg-slate-900 border-slate-800 text-slate-400'
-                        }`}
-                      >
-                        <div className="font-mono text-amber-300">G0 Z{config.zSafeTravelMm} → G28 X Y (Sem Z)</div>
-                        <div className="text-[10px] opacity-80">
-                          Homing apenas em X/Y (mantém o zero atual da ponta da caneta no eixo Z)
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              homeMode: 'BAMBU_A1_FULL_RAW',
+                            }))
+                          }
+                          className={`px-2.5 py-2 rounded-lg border text-left text-[11px] transition ${
+                            config.homeMode === 'BAMBU_A1_FULL_RAW'
+                              ? 'bg-sky-500/20 border-sky-500 text-white font-semibold shadow'
+                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="font-mono text-indigo-300">
+                            2. A1 Completo + Mech Mode + G29 ABL
+                          </div>
+                          <div className="text-[10px] opacity-85 mt-0.5">
+                            Inclui também teste de ressonância M970.3/M974 e nivelamento G29 A1 na área do carimbo (Bico/Mesa S0)
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({ ...prev, homeMode: 'G28_SAFE_Z' }))
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition ${
+                            config.homeMode === 'G28_SAFE_Z'
+                              ? 'bg-sky-500/20 border-sky-500 text-white font-semibold'
+                              : 'bg-slate-900 border-slate-800 text-slate-400'
+                          }`}
+                        >
+                          <div className="font-mono text-emerald-300">
+                            3. Homing Rápido (G0 Z{config.zSafeTravelMm} → G28 X Y → G28 Z)
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({ ...prev, homeMode: 'G28_XY_ONLY' }))
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition ${
+                            config.homeMode === 'G28_XY_ONLY'
+                              ? 'bg-sky-500/20 border-sky-500 text-white font-semibold'
+                              : 'bg-slate-900 border-slate-800 text-slate-400'
+                          }`}
+                        >
+                          <div className="font-mono text-amber-300">
+                            4. Homing Apenas X/Y (Mantém Zero Z da Caneta)
+                          </div>
+                        </button>
+                      </div>
+
+                      {(config.homeMode === 'BAMBU_A1_NATIVE_PLOTTER' ||
+                        config.homeMode === 'BAMBU_A1_FULL_RAW') && (
+                        <div className="flex flex-wrap items-center gap-4 pt-1.5 border-t border-slate-800/80 text-[11px] text-slate-300">
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={config.playBambuStartSound}
+                              onChange={(e) =>
+                                setConfig((prev) => ({
+                                  ...prev,
+                                  playBambuStartSound: e.target.checked,
+                                }))
+                              }
+                              className="accent-sky-500"
+                            />
+                            <span>Tocar melodia de início da A1 (<code>M1006</code>)</span>
+                          </label>
+
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={config.bambuTexturedPeiOffset}
+                              onChange={(e) =>
+                                setConfig((prev) => ({
+                                  ...prev,
+                                  bambuTexturedPeiOffset: e.target.checked,
+                                }))
+                              }
+                              className="accent-sky-500"
+                            />
+                            <span>Compensação Textured PEI Plate (<code>G29.1 Z-0.02</code>)</span>
+                          </label>
                         </div>
-                      </button>
-                    </div>
+                      )}
+                    </>
                   )}
                 </div>
 

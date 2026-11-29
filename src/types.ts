@@ -34,7 +34,9 @@ export interface PlotterConfig {
   bedHeightMm: number;
   penMode: 'z_axis' | 'servo_m3';
   autoHomeBeforePlot: boolean;
-  homeMode: 'G28_SAFE_Z' | 'G28_XY_ONLY' | 'NONE';
+  homeMode: 'BAMBU_A1_NATIVE_PLOTTER' | 'BAMBU_A1_FULL_RAW' | 'G28_SAFE_Z' | 'G28_XY_ONLY' | 'NONE';
+  playBambuStartSound: boolean;
+  bambuTexturedPeiOffset: boolean;
   zPenUpMm: number;
   zPenDownMm: number;
   zSafeTravelMm: number;
