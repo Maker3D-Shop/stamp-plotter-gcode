@@ -81,7 +81,8 @@ function bambuLanBridgePlugin(): Plugin {
             }
 
             // 1. FTPS Upload to Bambu Lab A1 (Implicit TLS on port 990)
-            const ftp = new FtpClient(15000);
+            const ftp = new FtpClient(20000);
+            let uploadedPaths: string[] = [];
             try {
               await ftp.access({
                 host: ip,
@@ -91,15 +92,31 @@ function bambuLanBridgePlugin(): Plugin {
                 secure: 'implicit',
                 secureOptions: {
                   rejectUnauthorized: false,
+                  minVersion: 'TLSv1.2',
                 },
               });
 
               const buffer3mf = Buffer.from(base64_3mf, 'base64');
+              // Upload to root `/` (visible in SD Card -> Arquivos on A1 touchscreen)
               await ftp.uploadFrom(Readable.from(buffer3mf), `/${filename}`);
+              uploadedPaths.push(`/${filename}`);
+
+              // Also upload to `/cache/${filename}` (where Bambu Studio & A1 MQTT `project_file` look by default)
+              try {
+                await ftp.uploadFrom(Readable.from(buffer3mf), `/cache/${filename}`);
+                uploadedPaths.push(`/cache/${filename}`);
+              } catch {
+                // ignore if /cache folder does not exist on this SD card
+              }
 
               if (rawGcode && rawGcodeFilename) {
                 const bufferGcode = Buffer.from(rawGcode, 'utf-8');
-                await ftp.uploadFrom(Readable.from(bufferGcode), `/${rawGcodeFilename}`);
+                try {
+                  await ftp.uploadFrom(Readable.from(bufferGcode), `/${rawGcodeFilename}`);
+                  uploadedPaths.push(`/${rawGcodeFilename}`);
+                } catch {
+                  // ignore
+                }
               }
             } finally {
               ftp.close();
@@ -112,81 +129,125 @@ function bambuLanBridgePlugin(): Plugin {
                 JSON.stringify({
                   ok: true,
                   step: 'ftps_upload',
-                  message: `Upload FTPS concluído! Arquivo ${filename} salvo no microSD da Bambu Lab A1 (${ip}).`,
-                  details: 'Você já pode iniciar a plotagem diretamente na tela touch da Bambu Lab A1.',
+                  message: `Upload Wi-Fi FTPS concluído com sucesso! Arquivo ${filename} já está salvo no microSD da sua Bambu Lab A1 (${ip}).`,
+                  details: `Salvo em: ${uploadedPaths.join(', ')}\nNa tela touch da Bambu Lab A1, toque em "Imprimir Arquivos -> Cartão SD" e selecione ${filename} para iniciar!`,
                 })
               );
               return;
             }
 
             // 3. Trigger print job via MQTT over TLS (port 8883)
-            await new Promise<void>((resolve, reject) => {
-              const client = mqtt.connect(`mqtts://${ip}:8883`, {
-                username: 'bblp',
-                password: accessCode,
-                rejectUnauthorized: false,
-                connectTimeout: 10000,
-              });
+            // Note: If the Bambu Lab A1 is in Cloud Mode (without "LAN Only Mode" or "Developer Mode" enabled),
+            // FTPS upload (step 1) succeeds 100%, while MQTT port 8883 may time out or reject remote start.
+            try {
+              await new Promise<void>((resolve, reject) => {
+                const client = mqtt.connect({
+                  protocol: 'mqtts',
+                  host: ip,
+                  port: 8883,
+                  username: 'bblp',
+                  password: accessCode,
+                  clientId: `StampPlotter_${Math.random().toString(16).slice(2, 10)}`,
+                  rejectUnauthorized: false,
+                  protocolVersion: 4,
+                  connectTimeout: 8000,
+                  reconnectPeriod: 0,
+                  minVersion: 'TLSv1.2',
+                } as any);
 
-              const timer = setTimeout(() => {
-                client.end(true);
-                reject(new Error('Timeout ao conectar ao broker MQTT (porta 8883) da Bambu Lab A1.'));
-              }, 12000);
-
-              client.on('connect', () => {
-                const commandPayload = {
-                  print: {
-                    sequence_id: String(Date.now()),
-                    command: 'project_file',
-                    param: 'Metadata/plate_1.gcode',
-                    project_id: '0',
-                    profile_id: '0',
-                    task_id: '0',
-                    subtask_id: '0',
-                    subtask_name: filename,
-                    file: '',
-                    url: `ftp://${filename}`,
-                    md5: '',
-                    timelapse: false,
-                    bed_type: 'auto',
-                    bed_levelling: false,
-                    flow_cali: false,
-                    vibration_cali: false,
-                    layer_inspect: false,
-                    ams_mapping: '',
-                    use_ams: false,
-                  },
-                };
-
-                client.publish(
-                  `device/${serial}/request`,
-                  JSON.stringify(commandPayload),
-                  { qos: 1 },
-                  (err) => {
-                    clearTimeout(timer);
-                    client.end();
-                    if (err) reject(err);
-                    else resolve();
+                const timer = setTimeout(() => {
+                  try {
+                    client.end(true);
+                  } catch {
+                    // ignore
                   }
-                );
+                  reject(
+                    new Error(
+                      'Porta MQTT 8883 não respondeu ao comando de auto-start (Modo Cloud ativo ou SN diferente).'
+                    )
+                  );
+                }, 8500);
+
+                client.on('connect', () => {
+                  const seq = String(Date.now());
+                  // Send project_file command compatible with Bambu Lab A1 firmware
+                  const commandPayload = {
+                    print: {
+                      sequence_id: seq,
+                      command: 'project_file',
+                      param: 'Metadata/plate_1.gcode',
+                      project_id: '0',
+                      profile_id: '0',
+                      task_id: '0',
+                      subtask_id: '0',
+                      subtask_name: filename.replace(/\.gcode\.3mf$/i, ''),
+                      file: '',
+                      url: uploadedPaths.includes(`/cache/${filename}`)
+                        ? `file:///sdcard/cache/${filename}`
+                        : `ftp://${filename}`,
+                      md5: '',
+                      timelapse: false,
+                      bed_type: 'auto',
+                      bed_levelling: false,
+                      flow_cali: false,
+                      vibration_cali: false,
+                      layer_inspect: false,
+                      ams_mapping: [],
+                      use_ams: false,
+                    },
+                  };
+
+                  client.publish(
+                    `device/${serial}/request`,
+                    JSON.stringify(commandPayload),
+                    { qos: 0 },
+                    (err) => {
+                      clearTimeout(timer);
+                      setTimeout(() => {
+                        try {
+                          client.end();
+                        } catch {
+                          // ignore
+                        }
+                        if (err) reject(err);
+                        else resolve();
+                      }, 300);
+                    }
+                  );
+                });
+
+                client.on('error', (err) => {
+                  clearTimeout(timer);
+                  try {
+                    client.end(true);
+                  } catch {
+                    // ignore
+                  }
+                  reject(err);
+                });
               });
 
-              client.on('error', (err) => {
-                clearTimeout(timer);
-                client.end(true);
-                reject(err);
-              });
-            });
-
-            res.statusCode = 200;
-            res.end(
-              JSON.stringify({
-                ok: true,
-                step: 'mqtt_start',
-                message: `Enviado e Plotagem Iniciada na Bambu Lab A1 (${ip})!`,
-                details: `Arquivo: ${filename} (FTPS 990) + Comando MQTT project_file enviado para device/${serial}/request (sem nivelamento e sem aquecimento).`,
-              })
-            );
+              res.statusCode = 200;
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  step: 'mqtt_start',
+                  message: `Enviado via Wi-Fi e Plotagem Iniciada na Bambu Lab A1 (${ip})!`,
+                  details: `Arquivo enviado via FTPS 990 (${uploadedPaths.join(', ')}) + Comando MQTT project_file disparado para device/${serial}/request.`,
+                })
+              );
+            } catch (mqttErr: any) {
+              // FTPS SUCCEEDED! Inform the user that the file is ALREADY on the printer's SD card!
+              res.statusCode = 200;
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  step: 'ftps_upload_mqtt_skipped',
+                  message: `Arquivo ${filename} ENVIADO COM SUCESSO para o Cartão SD da Bambu Lab A1 (${ip}) via Wi-Fi!`,
+                  details: `✔ Upload FTPS (porta 990) 100% concluído em: ${uploadedPaths.join(', ')}\nℹ O disparo automático MQTT (porta 8883) retornou: "${mqttErr?.message || String(mqttErr)}".\n👉 Na tela touch da sua Bambu Lab A1, basta tocar em "Imprimir Arquivos -> Cartão SD" e selecionar "${filename}" (ou ative "LAN Only Mode" nas configurações WLAN da A1 se quiser que ela dê Play sozinha pelo PC).`,
+                })
+              );
+            }
           } catch (err: any) {
             res.statusCode = 200;
             res.end(
