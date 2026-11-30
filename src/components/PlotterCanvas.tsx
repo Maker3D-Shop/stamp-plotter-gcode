@@ -1,28 +1,46 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GCodeSegment, PlotterConfig, StampInstance } from '../types';
 import { computeStampPressureZOffset } from '../contourSpiralEngine';
-import { Play, Pause, RotateCcw, ZoomIn, ZoomOut, Maximize2, Eye, EyeOff } from 'lucide-react';
-import spec from '../../data/stamp_geometry_spec.json';
+import { getItemLocalSizeMm } from '../vectorEngine';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Eye,
+  EyeOff,
+  Move,
+  Hand,
+} from 'lucide-react';
 
 interface PlotterCanvasProps {
   segments: GCodeSegment[];
   stamps: StampInstance[];
+  selectedStampId: string;
   config: PlotterConfig;
   showTravelG0: boolean;
   onToggleTravelG0: () => void;
+  onMoveStamp?: (stampId: string, newXMm: number, newYMm: number) => void;
+  onSelectStamp?: (stampId: string) => void;
 }
 
 export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
   segments,
   stamps,
+  selectedStampId,
   config,
   showTravelG0,
   onToggleTravelG0,
+  onMoveStamp,
+  onSelectStamp,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progressIdx, setProgressIdx] = useState<number>(segments.length);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(15);
+  const [dragTool, setDragTool] = useState<'move_piece' | 'pan_camera'>('move_piece');
 
   // Camera view in mm: centerX, centerY, scale (px per mm)
   const [view, setView] = useState<{ cx: number; cy: number; pxPerMm: number }>({
@@ -31,12 +49,22 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
     pxPerMm: 18,
   });
 
-  const isDraggingRef = useRef(false);
-  const dragStartRef = useRef<{ x: number; y: number; cx: number; cy: number }>({
+  const dragModeRef = useRef<'none' | 'pan' | 'move_item'>('none');
+  const draggedItemIdRef = useRef<string | null>(null);
+  const dragStartRef = useRef<{
+    x: number;
+    y: number;
+    cx: number;
+    cy: number;
+    itemX: number;
+    itemY: number;
+  }>({
     x: 0,
     y: 0,
     cx: 0,
     cy: 0,
+    itemX: 0,
+    itemY: 0,
   });
 
   // Reset slider to full when segments change
@@ -44,6 +72,12 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
     setIsPlaying(false);
     setProgressIdx(segments.length);
   }, [segments]);
+
+  const getScaledSize = (s: StampInstance) => {
+    const local = getItemLocalSizeMm(s);
+    const scale = config.globalScalePct / 100;
+    return { w: local.w * scale, h: local.h * scale };
+  };
 
   // Auto-fit bounding box helper
   const fitToStamps = () => {
@@ -56,20 +90,22 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
       });
       return;
     }
-    const wStamp = spec.dimensoes_totais_1to1_mm.largura_arte * (config.globalScalePct / 100);
-    const hStamp = spec.dimensoes_totais_1to1_mm.altura_total_arte * (config.globalScalePct / 100);
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
     for (const s of active) {
+      const sz = getScaledSize(s);
       const x1 = s.xMm + config.penOffsetXMm;
       const y1 = s.yMm + config.penOffsetYMm;
-      const x2 = x1 + wStamp;
-      const y2 = y1 + hStamp;
+      const x2 = x1 + sz.w;
+      const y2 = y1 + sz.h;
       if (x1 < minX) minX = x1;
       if (y1 < minY) minY = y1;
       if (x2 > maxX) maxX = x2;
       if (y2 > maxY) maxY = y2;
     }
-    const pad = 6;
+    const pad = 8;
     const spanX = Math.max(10, maxX - minX + pad * 2);
     const spanY = Math.max(10, maxY - minY + pad * 2);
     const canvas = canvasRef.current;
@@ -79,7 +115,7 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
     setView({
       cx: (minX + maxX) / 2,
       cy: (minY + maxY) / 2,
-      pxPerMm: Math.max(1.5, Math.min(40, pxPerMm)),
+      pxPerMm: Math.max(1.2, Math.min(40, pxPerMm)),
     });
   };
 
@@ -87,7 +123,10 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
     const canvas = canvasRef.current;
     const cw = canvas ? canvas.clientWidth : 700;
     const ch = canvas ? canvas.clientHeight : 440;
-    const pxPerMm = Math.min((cw - 60) / config.bedWidthMm, (ch - 60) / config.bedHeightMm);
+    const pxPerMm = Math.min(
+      (cw - 60) / config.bedWidthMm,
+      (ch - 60) / config.bedHeightMm
+    );
     setView({
       cx: config.bedWidthMm / 2,
       cy: config.bedHeightMm / 2,
@@ -155,7 +194,9 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
       const sx = toScreenX(x);
       if (sx < 0 || sx > W) continue;
       const isMajor = x % gridStepMajor === 0;
-      ctx.strokeStyle = isMajor ? 'rgba(148, 163, 184, 0.20)' : 'rgba(148, 163, 184, 0.07)';
+      ctx.strokeStyle = isMajor
+        ? 'rgba(148, 163, 184, 0.20)'
+        : 'rgba(148, 163, 184, 0.07)';
       ctx.beginPath();
       ctx.moveTo(sx, Math.max(0, bedY0));
       ctx.lineTo(sx, Math.min(H, bedY0 + bedH));
@@ -172,7 +213,9 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
       const sy = toScreenY(y);
       if (sy < 0 || sy > H) continue;
       const isMajor = y % gridStepMajor === 0;
-      ctx.strokeStyle = isMajor ? 'rgba(148, 163, 184, 0.20)' : 'rgba(148, 163, 184, 0.07)';
+      ctx.strokeStyle = isMajor
+        ? 'rgba(148, 163, 184, 0.20)'
+        : 'rgba(148, 163, 184, 0.07)';
       ctx.beginPath();
       ctx.moveTo(Math.max(0, bedX0), sy);
       ctx.lineTo(Math.min(W, bedX0 + bedW), sy);
@@ -190,19 +233,38 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
     ctx.lineWidth = 1.5;
     ctx.strokeRect(bedX0, bedY0, bedW, bedH);
 
-    // Draw stamp bounding boxes & origin markers
-    const wStamp = spec.dimensoes_totais_1to1_mm.largura_arte * (config.globalScalePct / 100);
-    const hStamp = spec.dimensoes_totais_1to1_mm.altura_total_arte * (config.globalScalePct / 100);
+    // Draw item bounding boxes & drag handles
     for (const s of stamps.filter((st) => st.enabled)) {
+      const sz = getScaledSize(s);
       const ox = s.xMm + config.penOffsetXMm;
       const oy = s.yMm + config.penOffsetYMm;
       const sx = toScreenX(ox);
-      const syTop = toScreenY(oy + hStamp);
+      const syTop = toScreenY(oy + sz.h);
+      const isSel = s.id === selectedStampId;
+
       ctx.save();
-      ctx.strokeStyle = 'rgba(99, 102, 241, 0.35)';
-      ctx.setLineDash([4, 4]);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(sx, syTop, wStamp * view.pxPerMm, hStamp * view.pxPerMm);
+      ctx.strokeStyle = isSel
+        ? 'rgba(56, 189, 248, 0.85)'
+        : 'rgba(99, 102, 241, 0.35)';
+      ctx.setLineDash(isSel ? [6, 3] : [4, 4]);
+      ctx.lineWidth = isSel ? 1.5 : 1;
+      ctx.strokeRect(sx, syTop, sz.w * view.pxPerMm, sz.h * view.pxPerMm);
+
+      if (isSel) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.9)';
+        ctx.font = 'bold 10px monospace';
+        const kindTag =
+          s.kind === 'mandala'
+            ? 'MANDALA'
+            : s.kind === 'image'
+              ? 'IMAGEM'
+              : 'CARIMBO';
+        ctx.fillText(
+          `${kindTag} (${s.xMm.toFixed(1)}, ${s.yMm.toFixed(1)} mm)`,
+          sx + 3,
+          Math.max(12, syTop - 4)
+        );
+      }
       ctx.restore();
     }
 
@@ -226,20 +288,26 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
       ctx.restore();
     }
 
-    // 2. Pen Draw G1 lines (with realistic stamp Z-pressure / distance visualization when stampEffectEnabled is active)
+    // 2. Pen Draw G1 lines
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const baseLineW = Math.max(1.2, 0.22 * view.pxPerMm);
 
-    if (config.stampEffectEnabled && (config.stampZVariationMm ?? 0.18) > 0.001) {
+    // Use fast single-batch path drawing when dragging or when there are > 4500 segments for 60 FPS smoothness
+    const useBatchedFastDraw =
+      dragModeRef.current === 'move_item' ||
+      limit > 4500 ||
+      !config.stampEffectEnabled ||
+      (config.stampZVariationMm ?? 0.18) <= 0.001;
+
+    if (!useBatchedFastDraw) {
       const maxVar = config.stampZVariationMm ?? 0.18;
       for (let i = 0; i < limit; i++) {
         const seg = segments[i];
         if (seg.type !== 'G1') continue;
         const zOff = computeStampPressureZOffset(seg.to.x, seg.to.y, maxVar);
         const norm = Math.min(1, zOff / Math.max(0.01, maxVar));
-        // Higher Z distance = lighter ink alpha & slightly thinner line (organic rubber stamp texture without lifting pen)
         const alpha = Math.max(0.28, 1 - norm * 0.68);
         ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
         ctx.lineWidth = Math.max(0.7, baseLineW * (1 - norm * 0.45));
@@ -257,7 +325,7 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
         if (seg.type !== 'G1') continue;
         ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
         ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
-        }
+      }
       ctx.stroke();
     }
     ctx.restore();
@@ -279,22 +347,107 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
       ctx.stroke();
       ctx.restore();
     }
-  }, [segments, stamps, config, showTravelG0, progressIdx, view]);
+  }, [segments, stamps, selectedStampId, config, showTravelG0, progressIdx, view]);
+
+  const screenToPlotterMm = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const xMm = view.cx + (sx - rect.width / 2) / view.pxPerMm;
+    const yMm = view.cy - (sy - rect.height / 2) / view.pxPerMm;
+    return { x: xMm, y: yMm };
+  };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    isDraggingRef.current = true;
+    const ptMm = screenToPlotterMm(e.clientX, e.clientY);
+
+    // Check if user clicked inside an enabled item when in 'move_piece' mode
+    if (dragTool === 'move_piece' && onMoveStamp) {
+      const active = stamps.filter((s) => s.enabled);
+      // Prioritize selected item first, then others
+      const ordered = [
+        ...active.filter((s) => s.id === selectedStampId),
+        ...active.filter((s) => s.id !== selectedStampId),
+      ];
+      for (const s of ordered) {
+        const sz = getScaledSize(s);
+        const x1 = s.xMm + config.penOffsetXMm;
+        const y1 = s.yMm + config.penOffsetYMm;
+        const x2 = x1 + sz.w;
+        const y2 = y1 + sz.h;
+        if (
+          ptMm.x >= x1 - 2 &&
+          ptMm.x <= x2 + 2 &&
+          ptMm.y >= y1 - 2 &&
+          ptMm.y <= y2 + 2
+        ) {
+          dragModeRef.current = 'move_item';
+          draggedItemIdRef.current = s.id;
+          if (onSelectStamp && s.id !== selectedStampId) {
+            onSelectStamp(s.id);
+          }
+          dragStartRef.current = {
+            x: e.clientX,
+            y: e.clientY,
+            cx: view.cx,
+            cy: view.cy,
+            itemX: s.xMm,
+            itemY: s.yMm,
+          };
+          return;
+        }
+      }
+    }
+
+    // Default to panning camera
+    dragModeRef.current = 'pan';
+    draggedItemIdRef.current = null;
     dragStartRef.current = {
       x: e.clientX,
       y: e.clientY,
       cx: view.cx,
       cy: view.cy,
+      itemX: 0,
+      itemY: 0,
     };
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDraggingRef.current) return;
+    if (dragModeRef.current === 'none') return;
     const dxPx = e.clientX - dragStartRef.current.x;
     const dyPx = e.clientY - dragStartRef.current.y;
+
+    if (
+      dragModeRef.current === 'move_item' &&
+      draggedItemIdRef.current &&
+      onMoveStamp
+    ) {
+      const item = stamps.find((s) => s.id === draggedItemIdRef.current);
+      const sz = item ? getScaledSize(item) : { w: 29, h: 15 };
+      const newX = Number(
+        Math.max(
+          0,
+          Math.min(
+            config.bedWidthMm - sz.w,
+            dragStartRef.current.itemX + dxPx / view.pxPerMm
+          )
+        ).toFixed(1)
+      );
+      const newY = Number(
+        Math.max(
+          0,
+          Math.min(
+            config.bedHeightMm - sz.h,
+            dragStartRef.current.itemY - dyPx / view.pxPerMm
+          )
+        ).toFixed(1)
+      );
+      onMoveStamp(draggedItemIdRef.current, newX, newY);
+      return;
+    }
+
     setView((prev) => ({
       ...prev,
       cx: dragStartRef.current.cx - dxPx / prev.pxPerMm,
@@ -303,7 +456,8 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
   };
 
   const handleMouseUp = () => {
-    isDraggingRef.current = false;
+    dragModeRef.current = 'none';
+    draggedItemIdRef.current = null;
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -315,7 +469,10 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
     }));
   };
 
-  const currentSeg = progressIdx > 0 ? segments[Math.min(progressIdx - 1, segments.length - 1)] : null;
+  const currentSeg =
+    progressIdx > 0
+      ? segments[Math.min(progressIdx - 1, segments.length - 1)]
+      : null;
 
   return (
     <div className="flex flex-col bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
@@ -325,15 +482,33 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
           <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
             Simulador 2D Interativo (1:1 mm)
           </span>
-          <div className="flex items-center gap-3 text-xs text-slate-400">
-            <span className="flex items-center gap-1.5">
-              <span className="w-3 h-0.5 bg-sky-400 inline-block rounded"></span>
-              G1 Desenho (Caneta Baixa)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-3 h-0.5 bg-orange-400 inline-block rounded border-b border-dashed"></span>
-              G0 Viagem no Ar
-            </span>
+          <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+            <button
+              type="button"
+              onClick={() => setDragTool('move_piece')}
+              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition ${
+                dragTool === 'move_piece'
+                  ? 'bg-sky-600 text-white shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="Arrastar a peça diretamente sobre a mesa"
+            >
+              <Move className="w-3 h-3" />
+              Mover Peça
+            </button>
+            <button
+              type="button"
+              onClick={() => setDragTool('pan_camera')}
+              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition ${
+                dragTool === 'pan_camera'
+                  ? 'bg-indigo-600 text-white shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="Arrastar a câmera pelo canvas"
+            >
+              <Hand className="w-3 h-3" />
+              Mover Câmera
+            </button>
           </div>
         </div>
 
@@ -347,19 +522,27 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
             }`}
             title="Mostrar/Ocultar viagens no ar (G0)"
           >
-            {showTravelG0 ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            {showTravelG0 ? (
+              <Eye className="w-3.5 h-3.5" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" />
+            )}
             Viagens G0
           </button>
 
           <button
-            onClick={() => setView((v) => ({ ...v, pxPerMm: Math.min(80, v.pxPerMm * 1.25) }))}
+            onClick={() =>
+              setView((v) => ({ ...v, pxPerMm: Math.min(80, v.pxPerMm * 1.25) }))
+            }
             className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
             title="Mais Zoom"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
           <button
-            onClick={() => setView((v) => ({ ...v, pxPerMm: Math.max(1, v.pxPerMm * 0.8) }))}
+            onClick={() =>
+              setView((v) => ({ ...v, pxPerMm: Math.max(1, v.pxPerMm * 0.8) }))
+            }
             className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
             title="Menos Zoom"
           >
@@ -368,9 +551,9 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
           <button
             onClick={fitToStamps}
             className="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 text-xs font-medium"
-            title="Focar no(s) Carimbo(s)"
+            title="Focar na(s) Peça(s)"
           >
-            Focar Carimbo
+            Focar Peça
           </button>
           <button
             onClick={fitFullBed}
@@ -392,7 +575,11 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
           onWheel={handleWheel}
-          className="w-full h-full cursor-grab active:cursor-grabbing block"
+          className={`w-full h-full block ${
+            dragTool === 'move_piece'
+              ? 'cursor-move'
+              : 'cursor-grab active:cursor-grabbing'
+          }`}
         />
 
         {/* Live Telemetry Overlay */}
@@ -410,7 +597,13 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
               </span>
               <span>
                 Estado:{' '}
-                <strong className={currentSeg.type === 'G1' ? 'text-emerald-400' : 'text-orange-400'}>
+                <strong
+                  className={
+                    currentSeg.type === 'G1'
+                      ? 'text-emerald-400'
+                      : 'text-orange-400'
+                  }
+                >
                   {currentSeg.type === 'G1' ? 'RISCANDO (G1)' : 'VIAGEM AR (G0)'}
                 </strong>
               </span>
@@ -430,7 +623,11 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
           }}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition"
         >
-          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          {isPlaying ? (
+            <Pause className="w-3.5 h-3.5" />
+          ) : (
+            <Play className="w-3.5 h-3.5" />
+          )}
           {isPlaying ? 'Pausar' : 'Simular Plotagem'}
         </button>
 

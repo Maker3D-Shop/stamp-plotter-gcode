@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { GCodeSegment, PlotterConfig, StampInstance } from '../types';
-import spec from '../../data/stamp_geometry_spec.json';
+import { getItemLocalSizeMm } from '../vectorEngine';
 import { Compass, Crosshair } from 'lucide-react';
 
 interface MiniPlateMapProps {
@@ -25,13 +25,21 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
 
   const bedW = config.bedWidthMm || 256;
   const bedH = config.bedHeightMm || 256;
-  const stampW =
-    spec.dimensoes_totais_1to1_mm.largura_arte * (config.globalScalePct / 100);
-  const stampH =
-    spec.dimensoes_totais_1to1_mm.altura_total_arte * (config.globalScalePct / 100);
 
   const selectedStamp =
     stamps.find((s) => s.id === selectedStampId) || stamps[0];
+
+  const getScaledSize = (s?: StampInstance) => {
+    if (!s) return { w: 29.0, h: 15.05 };
+    const local = getItemLocalSizeMm(s);
+    const scale = config.globalScalePct / 100;
+    return {
+      w: local.w * scale,
+      h: local.h * scale,
+    };
+  };
+
+  const { w: stampW, h: stampH } = getScaledSize(selectedStamp);
 
   const clientToBedMm = (clientX: number, clientY: number) => {
     const svg = svgRef.current;
@@ -74,22 +82,27 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
   };
 
   // Quick position presets on the Bambu Lab A1 plate
-  const applyQuickZone = (zone: 'origin50' | 'center' | 'top_left' | 'bottom_left' | 'top_right') => {
+  const applyQuickZone = (
+    zone: 'origin50' | 'center' | 'top_left' | 'bottom_left' | 'top_right'
+  ) => {
     if (zone === 'origin50') {
       onMoveSelectedStamp(50, 50);
     } else if (zone === 'center') {
       onMoveSelectedStamp(
-        Number(((bedW - stampW) / 2).toFixed(1)),
-        Number(((bedH - stampH) / 2).toFixed(1))
+        Number(Math.max(0, (bedW - stampW) / 2).toFixed(1)),
+        Number(Math.max(0, (bedH - stampH) / 2).toFixed(1))
       );
     } else if (zone === 'top_left') {
-      onMoveSelectedStamp(20, Number((bedH - stampH - 25).toFixed(1)));
+      onMoveSelectedStamp(
+        20,
+        Number(Math.max(0, bedH - stampH - 25).toFixed(1))
+      );
     } else if (zone === 'bottom_left') {
       onMoveSelectedStamp(20, 20);
     } else if (zone === 'top_right') {
       onMoveSelectedStamp(
-        Number((bedW - stampW - 20).toFixed(1)),
-        Number((bedH - stampH - 25).toFixed(1))
+        Number(Math.max(0, bedW - stampW - 20).toFixed(1)),
+        Number(Math.max(0, bedH - stampH - 25).toFixed(1))
       );
     }
   };
@@ -97,7 +110,7 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
   // Sample G1 segments for mini preview on plate
   const g1PreviewPath = React.useMemo(() => {
     const parts: string[] = [];
-    const step = segments.length > 1500 ? 2 : 1;
+    const step = segments.length > 3500 ? 4 : segments.length > 1500 ? 2 : 1;
     for (let i = 0; i < segments.length; i += step) {
       const seg = segments[i];
       if (seg.type !== 'G1') continue;
@@ -117,8 +130,8 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
           <Compass className="w-3.5 h-3.5" />
           Mini Visualizador da Placa ({bedW}×{bedH} mm — Bambu Lab A1)
         </span>
-        <span className="text-[10px] text-slate-400">
-          Clique ou arraste na placa para posicionar
+        <span className="text-[10px] text-emerald-400 font-medium">
+          Arraste a peça em tempo real (60 FPS)
         </span>
       </div>
 
@@ -142,7 +155,11 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
                   y1={0}
                   x2={v}
                   y2={bedH}
-                  stroke={v === 128 ? 'rgba(56,189,248,0.22)' : 'rgba(148,163,184,0.12)'}
+                  stroke={
+                    v === 128
+                      ? 'rgba(56,189,248,0.22)'
+                      : 'rgba(148,163,184,0.12)'
+                  }
                   strokeWidth={v === 128 ? 1.2 : 0.8}
                   strokeDasharray={v === 128 ? '3,3' : undefined}
                 />
@@ -156,7 +173,11 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
                   y1={bedH - v}
                   x2={bedW}
                   y2={bedH - v}
-                  stroke={v === 128 ? 'rgba(56,189,248,0.22)' : 'rgba(148,163,184,0.12)'}
+                  stroke={
+                    v === 128
+                      ? 'rgba(56,189,248,0.22)'
+                      : 'rgba(148,163,184,0.12)'
+                  }
                   strokeWidth={v === 128 ? 1.2 : 0.8}
                   strokeDasharray={v === 128 ? '3,3' : undefined}
                 />
@@ -173,7 +194,7 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
               rx={1}
             />
 
-            {/* Origin (0,0) Home Marker at bottom-left + Travel Line to First Stamp */}
+            {/* Origin (0,0) Home Marker at bottom-left + Travel Line to Selected Item */}
             <circle cx={4} cy={bedH - 4} r={4.5} fill="#f97316" />
             {selectedStamp && (
               <line
@@ -188,13 +209,22 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
               />
             )}
 
-            {/* All active stamps rectangles */}
+            {/* All active items rectangles */}
             {stamps
               .filter((s) => s.enabled)
               .map((s) => {
                 const isSel = s.id === selectedStamp?.id;
+                const sz = getScaledSize(s);
                 const xPlot = s.xMm + config.penOffsetXMm;
-                const yPlotTop = bedH - (s.yMm + config.penOffsetYMm + stampH);
+                const yPlotTop = bedH - (s.yMm + config.penOffsetYMm + sz.h);
+                const kind = s.kind || 'stamp';
+                const strokeColor = isSel
+                  ? '#38bdf8'
+                  : kind === 'mandala'
+                    ? '#f59e0b'
+                    : kind === 'image'
+                      ? '#10b981'
+                      : '#818cf8';
                 return (
                   <g
                     key={s.id}
@@ -206,10 +236,14 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
                     <rect
                       x={xPlot}
                       y={yPlotTop}
-                      width={stampW}
-                      height={stampH}
-                      fill={isSel ? 'rgba(56, 189, 248, 0.22)' : 'rgba(99, 102, 241, 0.15)'}
-                      stroke={isSel ? '#38bdf8' : '#818cf8'}
+                      width={sz.w}
+                      height={sz.h}
+                      fill={
+                        isSel
+                          ? 'rgba(56, 189, 248, 0.22)'
+                          : 'rgba(99, 102, 241, 0.14)'
+                      }
+                      stroke={strokeColor}
                       strokeWidth={isSel ? 2.2 : 1.2}
                       rx={1.5}
                     />
@@ -243,13 +277,13 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
           {selectedStamp && (
             <div className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-slate-400">Origem da Plotagem:</span>
+                <span className="text-slate-400">Origem da Peça:</span>
                 <span className="font-mono font-bold text-sky-400">
                   X={selectedStamp.xMm.toFixed(1)} | Y={selectedStamp.yMm.toFixed(1)} mm
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-400">Área Ocupada (1:1):</span>
+                <span className="text-slate-400">Tamanho da Peça:</span>
                 <span className="font-mono text-emerald-400">
                   {stampW.toFixed(1)} × {stampH.toFixed(1)} mm
                 </span>
@@ -257,8 +291,10 @@ export const MiniPlateMap: React.FC<MiniPlateMapProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-slate-400">Limites na Placa:</span>
                 <span className="font-mono text-slate-300 text-[11px]">
-                  X: {selectedStamp.xMm.toFixed(1)}..{(selectedStamp.xMm + stampW).toFixed(1)} | Y:{' '}
-                  {selectedStamp.yMm.toFixed(1)}..{(selectedStamp.yMm + stampH).toFixed(1)}
+                  X: {selectedStamp.xMm.toFixed(1)}..
+                  {(selectedStamp.xMm + stampW).toFixed(1)} | Y:{' '}
+                  {selectedStamp.yMm.toFixed(1)}..
+                  {(selectedStamp.yMm + stampH).toFixed(1)}
                 </span>
               </div>
             </div>

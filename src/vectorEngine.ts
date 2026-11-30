@@ -7,6 +7,7 @@ import {
   generateContinuousContourSpiralForGlyph,
   makeSolidSpiralDotPolyline,
 } from './contourSpiralEngine';
+import { buildMandalaLocalPolylines } from './mandalaAndImageEngine';
 import spec from '../data/stamp_geometry_spec.json';
 
 export interface LoadedFonts {
@@ -676,16 +677,123 @@ export function optimizePolylinesNearestNeighbor(
 }
 
 /**
- * Transforms local stamp point (0..29.0 mm, 0..15.05 mm, top-left origin, Y down)
- * into 2D plotter coordinates (bottom-left origin, Y up), applying scale, rotation, stamp origin, and pen offset.
+ * Returns the unscaled local width & height (in mm) for any item (stamp, mandala, or image).
+ */
+export function getItemLocalSizeMm(stamp: StampInstance): { w: number; h: number } {
+  const kind = stamp.kind || 'stamp';
+  if (kind === 'mandala') {
+    return {
+      w: stamp.widthMm || 65,
+      h: stamp.heightMm || 65,
+    };
+  }
+  if (kind === 'image') {
+    return {
+      w: stamp.widthMm || 60,
+      h: stamp.heightMm || 60,
+    };
+  }
+  return {
+    w: spec.dimensoes_totais_1to1_mm.largura_arte, // 29.0
+    h: spec.dimensoes_totais_1to1_mm.altura_total_arte, // 15.05
+  };
+}
+
+/**
+ * Memoization cache for local geometry so moving items (xMm, yMm, rotationDeg)
+ * NEVER recomputes text glyph contours, mandala rings, or image vectors!
+ */
+const localGeometryCache = new Map<
+  string,
+  {
+    polylines: Polyline[];
+    glyphContours: Point2D[][][];
+  }
+>();
+
+function getLocalGeometryCacheKey(
+  stamp: StampInstance,
+  config: PlotterConfig
+): string {
+  const kind = stamp.kind || 'stamp';
+  const size = getItemLocalSizeMm(stamp);
+  if (kind === 'mandala') {
+    const mc = stamp.mandalaConfig;
+    return `mandala|${size.w}|${size.h}|${mc?.preset}|${mc?.petals}|${mc?.rings}|${mc?.detailLevel}|${mc?.innerStar}|${mc?.outerDots}`;
+  }
+  if (kind === 'image') {
+    const ic = stamp.imageConfig;
+    const polyLen = ic?.cachedLocalPolylines?.length || 0;
+    return `image|${stamp.id}|${size.w}|${size.h}|${ic?.fileName}|${ic?.traceMode}|${ic?.threshold}|${ic?.invert}|${ic?.lineSpacingMm}|${ic?.smoothing}|${polyLen}`;
+  }
+  return `stamp|${stamp.dezenaDia}|${stamp.unidadeDia}|${stamp.mes}|${stamp.ano}|${config.hatchMode}|${config.hatchSpacingMm}|${config.hatchAngleDeg}|${config.bezierToleranceMm}|${config.moleculePassMode}|${config.letterThinningMm ?? 0.09}`;
+}
+
+export function getCachedItemLocalGeometry(
+  fonts: LoadedFonts,
+  stamp: StampInstance,
+  config: PlotterConfig
+): {
+  polylines: Polyline[];
+  glyphContours: Point2D[][][];
+} {
+  const key = getLocalGeometryCacheKey(stamp, config);
+  const cached = localGeometryCache.get(key);
+  if (cached) return cached;
+
+  const kind = stamp.kind || 'stamp';
+  const size = getItemLocalSizeMm(stamp);
+  let computed: { polylines: Polyline[]; glyphContours: Point2D[][][] };
+
+  if (kind === 'mandala') {
+    const mc = stamp.mandalaConfig || {
+      preset: 'sacred_lotus',
+      petals: 12,
+      rings: 5,
+      detailLevel: 2,
+      innerStar: true,
+      outerDots: true,
+    };
+    computed = {
+      polylines: buildMandalaLocalPolylines(size.w, size.h, mc),
+      glyphContours: [],
+    };
+  } else if (kind === 'image') {
+    computed = {
+      polylines: stamp.imageConfig?.cachedLocalPolylines || [],
+      glyphContours: [],
+    };
+  } else {
+    computed = buildSingleStampLocalGeometry(
+      fonts,
+      stamp,
+      config.hatchMode,
+      config.hatchSpacingMm,
+      config.hatchAngleDeg,
+      config.bezierToleranceMm,
+      config.moleculePassMode,
+      config.letterThinningMm ?? 0.09
+    );
+  }
+
+  if (localGeometryCache.size > 80) {
+    const firstKey = localGeometryCache.keys().next().value;
+    if (firstKey) localGeometryCache.delete(firstKey);
+  }
+  localGeometryCache.set(key, computed);
+  return computed;
+}
+
+/**
+ * Transforms local item point (0..totalW mm, 0..totalH mm, top-left origin, Y down)
+ * into 2D plotter coordinates (bottom-left origin, Y up), applying scale, rotation, item origin, and pen offset.
  */
 export function localToPlotterPoint(
   ptLocal: Point2D,
   stamp: StampInstance,
   config: PlotterConfig
 ): Point2D {
-  const totalH = spec.dimensoes_totais_1to1_mm.altura_total_arte; // 15.05
-  const totalW = spec.dimensoes_totais_1to1_mm.largura_arte; // 29.0
+  const { w: totalW, h: totalH } = getItemLocalSizeMm(stamp);
   const scale = config.globalScalePct / 100;
 
   // Convert local Y-down to local Y-up first:
@@ -712,7 +820,55 @@ export function localToPlotterPoint(
 }
 
 /**
- * Generates complete G-Code, Dry-Run G-Code, SVG 1:1, and animation segments for all enabled stamps on the sheet.
+ * Ultra-fast (60 FPS) preview segment builder for live dragging & editing on the bed
+ * WITHOUT building G-Code strings, Dry-Run strings, or SVG strings!
+ */
+export function buildFastPreviewSegments(
+  fonts: LoadedFonts,
+  stamps: StampInstance[],
+  config: PlotterConfig
+): GCodeSegment[] {
+  const activeStamps = stamps.filter((s) => s.enabled);
+  const segments: GCodeSegment[] = [];
+  const firstStamp = activeStamps[0];
+  const originX = firstStamp ? firstStamp.xMm + config.penOffsetXMm : 50;
+  const originY = firstStamp ? firstStamp.yMm + config.penOffsetYMm : 50;
+  let currPt: Point2D = { x: originX, y: originY };
+  let strokeIndex = 0;
+
+  for (const stamp of activeStamps) {
+    const localGeom = getCachedItemLocalGeometry(fonts, stamp, config);
+    for (const poly of localGeom.polylines) {
+      if (poly.points.length < 2) continue;
+      const startPt = localToPlotterPoint(poly.points[0], stamp, config);
+      segments.push({
+        type: 'G0',
+        from: currPt,
+        to: startPt,
+        lengthMm: dist(currPt, startPt),
+        strokeIndex,
+      });
+      currPt = startPt;
+      for (let i = 1; i < poly.points.length; i++) {
+        const nextPt = localToPlotterPoint(poly.points[i], stamp, config);
+        segments.push({
+          type: 'G1',
+          from: currPt,
+          to: nextPt,
+          lengthMm: dist(currPt, nextPt),
+          strokeIndex,
+        });
+        currPt = nextPt;
+      }
+      strokeIndex++;
+    }
+  }
+
+  return segments;
+}
+
+/**
+ * Generates complete G-Code, Dry-Run G-Code, SVG 1:1, and animation segments for all enabled stamps/mandalas/images on the sheet.
  */
 export function generateCompletePlotterOutput(
   fonts: LoadedFonts,
@@ -726,16 +882,7 @@ export function generateCompletePlotterOutput(
   const svgGroups: string[] = [];
 
   for (const stamp of activeStamps) {
-    const localGeom = buildSingleStampLocalGeometry(
-      fonts,
-      stamp,
-      config.hatchMode,
-      config.hatchSpacingMm,
-      config.hatchAngleDeg,
-      config.bezierToleranceMm,
-      config.moleculePassMode,
-      config.letterThinningMm ?? 0.09
-    );
+    const localGeom = getCachedItemLocalGeometry(fonts, stamp, config);
 
     const mappedPolylines: Polyline[] = localGeom.polylines.map((poly) => ({
       ...poly,
@@ -747,11 +894,15 @@ export function generateCompletePlotterOutput(
       y: stamp.yMm + config.penOffsetYMm,
     };
 
-    // In continuous concentric contour mode, polylines are already ordered letter-by-letter continuously!
-    const finalPolys =
-      config.optimizeNearestNeighbor && config.hatchMode !== 'contorno_concentrico_continuo'
-        ? optimizePolylinesNearestNeighbor(mappedPolylines, startOrigin)
-        : mappedPolylines;
+    const kind = stamp.kind || 'stamp';
+    // In continuous concentric contour mode on stamps, polylines are already ordered letter-by-letter continuously!
+    const shouldOptimize =
+      config.optimizeNearestNeighbor &&
+      (kind !== 'stamp' || config.hatchMode !== 'contorno_concentrico_continuo');
+
+    const finalPolys = shouldOptimize
+      ? optimizePolylinesNearestNeighbor(mappedPolylines, startOrigin)
+      : mappedPolylines;
 
     allPlotterPolylines.push(...finalPolys);
 
@@ -993,18 +1144,12 @@ export function generateCompletePlotterOutput(
   // Build 1:1 SVG string
   let svg = '';
   if (activeStamps.length === 1) {
-    // Single stamp 1:1 local SVG (29.80mm x 15.60mm viewBox like reference SVG)
+    // Single item 1:1 local SVG
     const single = activeStamps[0];
-    const localGeom = buildSingleStampLocalGeometry(
-      fonts,
-      single,
-      config.hatchMode,
-      config.hatchSpacingMm,
-      config.hatchAngleDeg,
-      config.bezierToleranceMm,
-      config.moleculePassMode,
-      config.letterThinningMm ?? 0.09
-    );
+    const localGeom = getCachedItemLocalGeometry(fonts, single, config);
+    const localSize = getItemLocalSizeMm(single);
+    const svgW = (single.kind || 'stamp') === 'stamp' ? 29.8 : localSize.w;
+    const svgH = (single.kind || 'stamp') === 'stamp' ? 15.6 : localSize.h;
     const localPaths: string[] = [];
     for (const poly of localGeom.polylines) {
       if (poly.points.length < 2) continue;
@@ -1016,8 +1161,8 @@ export function generateCompletePlotterOutput(
     }
     svg = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<svg xmlns="http://www.w3.org/2000/svg" width="29.80mm" height="15.60mm" viewBox="0 0 29.80 15.60">',
-      `  <g id="carimbo_1to1_${single.dezenaDia}${single.unidadeDia}_${single.mes.replace('.', '')}_${single.ano}">`,
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${svgW.toFixed(2)}mm" height="${svgH.toFixed(2)}mm" viewBox="0 0 ${svgW.toFixed(2)} ${svgH.toFixed(2)}">`,
+      `  <g id="item_1to1_${single.id}">`,
       ...localPaths,
       '  </g>',
       '</svg>',

@@ -1,18 +1,28 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import spec from '../data/stamp_geometry_spec.json';
 import vistosData from '../data/vistos_processados.json';
 import {
   GCodeResult,
   HatchMode,
+  ImageItemConfig,
+  ImageTraceMode,
+  MandalaConfig,
+  MandalaPresetId,
   MoleculePassMode,
   PlotterConfig,
   StampInstance,
+  StampItemKind,
 } from './types';
 import {
+  buildFastPreviewSegments,
   generateCompletePlotterOutput,
   LoadedFonts,
   loadLocalFonts,
 } from './vectorEngine';
+import {
+  MANDALA_PRESETS,
+  vectorizeImageToPolylines,
+} from './mandalaAndImageEngine';
 import { PlotterCanvas } from './components/PlotterCanvas';
 import { CatalogDrawer, ProcessedVisto } from './components/CatalogDrawer';
 import { DirectSendModal } from './components/DirectSendModal';
@@ -35,6 +45,11 @@ import {
   Sparkles,
   Send,
   Package,
+  Flower2,
+  Image as ImageIcon,
+  Upload,
+  RefreshCw,
+  Zap,
 } from 'lucide-react';
 
 const PAPER_PRESETS = [
@@ -134,6 +149,7 @@ export function App() {
     letterThinningMm: 0.11,
     stampEffectEnabled: true,
     stampZVariationMm: 0.18,
+    autoGenerateGcode: false,
   };
 
   const [config, setConfig] = useState<PlotterConfig>(() => {
@@ -147,6 +163,18 @@ export function App() {
     }
     return defaultConfigObj;
   });
+
+  //Committed snapshot for heavy G-Code string generation (modify first -> generate code after!)
+  const [committedSnapshot, setCommittedSnapshot] = useState<{
+    stamps: StampInstance[];
+    config: PlotterConfig;
+  }>(() => ({
+    stamps,
+    config,
+  }));
+  const [isGcodeDirty, setIsGcodeDirty] = useState<boolean>(false);
+  const [isVectorizingImage, setIsVectorizingImage] = useState<boolean>(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Persist Steps 1, 2, 3, and 4 automatically whenever they change
   useEffect(() => {
@@ -307,11 +335,225 @@ export function App() {
     setActiveTab('plotter');
   };
 
-  // Generate G-code, dry-run, SVG, and stats reactively
+  // Fast 60 FPS live preview segments for the 2D Simulator & Mini Plate Map while dragging/modifying
+  const livePreviewSegments = useMemo(() => {
+    if (!fonts) return [];
+    return buildFastPreviewSegments(fonts, stamps, config);
+  }, [fonts, stamps, config]);
+
+  // Mark G-code as dirty whenever live stamps/config differ from committedSnapshot
+  useEffect(() => {
+    if (config.autoGenerateGcode) {
+      const timer = setTimeout(() => {
+        setCommittedSnapshot({ stamps, config });
+        setIsGcodeDirty(false);
+      }, 320);
+      return () => clearTimeout(timer);
+    } else {
+      setIsGcodeDirty(true);
+    }
+  }, [stamps, config]);
+
+  const handleCommitAndGenerateGcode = (): GCodeResult | null => {
+    const snap = { stamps, config };
+    setCommittedSnapshot(snap);
+    setIsGcodeDirty(false);
+    if (!fonts) return null;
+    return generateCompletePlotterOutput(fonts, snap.stamps, snap.config);
+  };
+
+  // Generate heavy G-code, dry-run, SVG, and stats ONLY from committedSnapshot (or on demand when exporting/sending)
   const result: GCodeResult | null = useMemo(() => {
     if (!fonts) return null;
-    return generateCompletePlotterOutput(fonts, stamps, config);
-  }, [fonts, stamps, config]);
+    return generateCompletePlotterOutput(
+      fonts,
+      committedSnapshot.stamps,
+      committedSnapshot.config
+    );
+  }, [fonts, committedSnapshot]);
+
+  // Re-vectorize image item whenever its trace parameters or dimensions change
+  const handleRevectorizeImageStamp = async (
+    stampId: string,
+    imgCfg: ImageItemConfig,
+    wMm: number,
+    hMm: number
+  ) => {
+    setIsVectorizingImage(true);
+    try {
+      const polys = await vectorizeImageToPolylines(imgCfg, wMm, hMm);
+      setStamps((prev) =>
+        prev.map((s) =>
+          s.id === stampId
+            ? {
+                ...s,
+                widthMm: wMm,
+                heightMm: hMm,
+                imageConfig: {
+                  ...imgCfg,
+                  cachedLocalPolylines: polys,
+                },
+              }
+            : s
+        )
+      );
+    } catch (err) {
+      console.error('Erro ao vetorizar imagem:', err);
+    } finally {
+      setIsVectorizingImage(false);
+    }
+  };
+
+  // Handle uploading an image (PNG, JPG, WebP, SVG) and creating/updating an image plotter piece
+  const handleImageFileUpload = async (
+    file: File,
+    replaceCurrentItem = false
+  ) => {
+    const isSvg =
+      file.type === 'image/svg+xml' ||
+      file.name.toLowerCase().endsWith('.svg');
+
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = (e) => reject(e);
+      reader.readAsDataURL(file);
+    });
+
+    const rawSvgText = isSvg
+      ? await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => resolve('');
+          reader.readAsText(file);
+        })
+      : undefined;
+
+    // Measure natural aspect ratio so initial mm size preserves image proportions
+    let targetW = 70;
+    let targetH = 70;
+    try {
+      const imgEl = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = (e) => reject(e);
+        el.src = dataUrl;
+      });
+      if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+        const aspect = imgEl.naturalWidth / imgEl.naturalHeight;
+        if (aspect >= 1) {
+          targetW = 75;
+          targetH = Number((75 / aspect).toFixed(1));
+        } else {
+          targetH = 75;
+          targetW = Number((75 * aspect).toFixed(1));
+        }
+      }
+    } catch {
+      // fallback 70x70
+    }
+
+    const baseImgCfg: ImageItemConfig = {
+      dataUrl,
+      fileName: file.name,
+      isSvg,
+      rawSvgText,
+      traceMode: 'contours',
+      threshold: 145,
+      invert: false,
+      lineSpacingMm: 0.7,
+      smoothing: 1,
+      cachedLocalPolylines: [],
+    };
+
+    setIsVectorizingImage(true);
+    try {
+      const polys = await vectorizeImageToPolylines(
+        baseImgCfg,
+        targetW,
+        targetH
+      );
+      baseImgCfg.cachedLocalPolylines = polys;
+    } finally {
+      setIsVectorizingImage(false);
+    }
+
+    const cleanLabel = file.name.replace(/\.[^.]+$/, '');
+    if (replaceCurrentItem && selectedStamp) {
+      updateSelectedStamp({
+        kind: 'image',
+        label: `Imagem: ${cleanLabel}`,
+        widthMm: targetW,
+        heightMm: targetH,
+        imageConfig: baseImgCfg,
+      });
+    } else {
+      const newId = String(Date.now());
+      const centerX = Number(
+        Math.max(10, (config.bedWidthMm - targetW) / 2).toFixed(1)
+      );
+      const centerY = Number(
+        Math.max(10, (config.bedHeightMm - targetH) / 2).toFixed(1)
+      );
+      const newStamp: StampInstance = {
+        id: newId,
+        kind: 'image',
+        label: `Imagem: ${cleanLabel}`,
+        xMm: centerX,
+        yMm: centerY,
+        widthMm: targetW,
+        heightMm: targetH,
+        rotationDeg: 0,
+        dezenaDia: '0',
+        unidadeDia: '7',
+        mes: 'OUT.',
+        ano: '2026',
+        enabled: true,
+        imageConfig: baseImgCfg,
+      };
+      setStamps((prev) => [...prev, newStamp]);
+      setSelectedStampId(newId);
+    }
+  };
+
+  // Add a new Parametric Mandala piece to the bed
+  const handleAddMandalaPiece = (presetId: MandalaPresetId = 'sacred_lotus') => {
+    const presetInfo =
+      MANDALA_PRESETS.find((p) => p.id === presetId) || MANDALA_PRESETS[0];
+    const sizeMm = 80;
+    const newId = String(Date.now());
+    const centerX = Number(
+      Math.max(10, (config.bedWidthMm - sizeMm) / 2).toFixed(1)
+    );
+    const centerY = Number(
+      Math.max(10, (config.bedHeightMm - sizeMm) / 2).toFixed(1)
+    );
+    const mandalaItem: StampInstance = {
+      id: newId,
+      kind: 'mandala',
+      label: `Mandala: ${presetInfo.name}`,
+      xMm: centerX,
+      yMm: centerY,
+      widthMm: sizeMm,
+      heightMm: sizeMm,
+      rotationDeg: 0,
+      dezenaDia: '0',
+      unidadeDia: '7',
+      mes: 'OUT.',
+      ano: '2026',
+      enabled: true,
+      mandalaConfig: {
+        preset: presetInfo.id,
+        petals: presetInfo.defaultPetals,
+        rings: presetInfo.defaultRings,
+        detailLevel: 2,
+        innerStar: true,
+        outerDots: true,
+      },
+    };
+    setStamps((prev) => [...prev, mandalaItem]);
+    setSelectedStampId(newId);
+  };
 
   // Download helper
   const downloadFile = (content: string, filename: string, mime: string) => {
@@ -330,9 +572,18 @@ export function App() {
     const active = stamps.filter((s) => s.enabled);
     if (active.length === 1) {
       const s = active[0];
+      if (s.kind === 'mandala') {
+        return `plotter_mandala_${s.mandalaConfig?.preset || 'sagrada'}_${s.widthMm || 80}mm`;
+      }
+      if (s.kind === 'image') {
+        const slug = (s.imageConfig?.fileName || 'imagem')
+          .replace(/\.[^.]+$/, '')
+          .replace(/[^a-zA-Z0-9_-]+/g, '_');
+        return `plotter_img_${slug}`;
+      }
       return `carimbo_${s.dezenaDia}${s.unidadeDia}_${s.mes.replace('.', '')}_${s.ano}`;
     }
-    return `carimbo_lote_${active.length}_vistos`;
+    return `plotter_lote_${active.length}_pecas`;
   }, [stamps]);
 
   const effectiveFileBaseName = useMemo(() => {
@@ -384,7 +635,10 @@ export function App() {
           {/* Navigation Tabs & Quick Golden Preset */}
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => setIsDirectSendOpen(true)}
+              onClick={() => {
+                handleCommitAndGenerateGcode();
+                setIsDirectSendOpen(true);
+              }}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-lg transition"
               title="Enviar direto para a Bambu Lab A1 via Wi-Fi LAN, pacote .gcode.3mf ou USB Web Serial"
             >
@@ -456,124 +710,694 @@ export function App() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* LEFT COLUMN: Controls (5 cols on lg) */}
             <div className="lg:col-span-5 space-y-4">
-              {/* 1. Dynamic Date & Stamp Editor */}
+              {/* 1. Dynamic Piece Editor: Carimbo 1:1, Mandala Generator, or Image/SVG Vectorizer */}
               <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5" />
-                    1. Montagem da Data & Posição (1:1)
+                    1. Peça do Plotter (Carimbo, Mandala ou Imagem) & Posição
                   </h2>
-                  <span className="text-[11px] font-mono text-slate-400">
-                    Fonte: LiberationSansNarrow-Bold
+                  <span className="text-[11px] font-mono text-emerald-400">
+                    Edição 60 FPS sem travar
                   </span>
                 </div>
 
+                {/* Hidden File Input for Image / SVG Upload */}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg,.png,.jpg,.jpeg,.webp"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      const replaceCurr =
+                        (selectedStamp?.kind || 'stamp') === 'image';
+                      handleImageFileUpload(file, replaceCurr);
+                    }
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+
                 {selectedStamp && (
                   <>
-                    {/* Quick Day 01..31 selector + Individual 4 Slots */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Dia Rápido
-                        </label>
-                        <select
-                          value={`${selectedStamp.dezenaDia}${selectedStamp.unidadeDia}`}
-                          onChange={(e) => {
-                            const val = e.target.value;
+                    {/* Mode Switcher for Selected Piece: Carimbo | Mandala | Imagem / SVG */}
+                    <div className="grid grid-cols-3 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSelectedStamp({
+                            kind: 'stamp',
+                            label: `Carimbo ${selectedStamp.dezenaDia}${selectedStamp.unidadeDia} ${selectedStamp.mes} ${selectedStamp.ano}`,
+                          })
+                        }
+                        className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-bold transition ${
+                          (selectedStamp.kind || 'stamp') === 'stamp'
+                            ? 'bg-indigo-600 text-white shadow'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                        }`}
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        Carimbo Profª
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const defaultMandala: MandalaConfig =
+                            selectedStamp.mandalaConfig || {
+                              preset: 'sacred_lotus',
+                              petals: 12,
+                              rings: 5,
+                              detailLevel: 2,
+                              innerStar: true,
+                              outerDots: true,
+                            };
+                          updateSelectedStamp({
+                            kind: 'mandala',
+                            label: 'Mandala Sagrada',
+                            widthMm: selectedStamp.widthMm || 80,
+                            heightMm: selectedStamp.heightMm || 80,
+                            mandalaConfig: defaultMandala,
+                          });
+                        }}
+                        className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-bold transition ${
+                          selectedStamp.kind === 'mandala'
+                            ? 'bg-amber-600 text-white shadow'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                        }`}
+                      >
+                        <Flower2 className="w-3.5 h-3.5" />
+                        Gerar Mandala
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!selectedStamp.imageConfig) {
+                            fileInputRef.current?.click();
+                          } else {
                             updateSelectedStamp({
-                              dezenaDia: val[0],
-                              unidadeDia: val[1],
+                              kind: 'image',
+                              widthMm: selectedStamp.widthMm || 70,
+                              heightMm: selectedStamp.heightMm || 70,
                             });
-                          }}
-                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
-                        >
-                          {Array.from({ length: 31 }, (_, i) =>
-                            String(i + 1).padStart(2, '0')
-                          ).map((d) => (
-                            <option key={d} value={d}>
-                              Dia {d}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Dezena (X=3.85)
-                        </label>
-                        <select
-                          value={selectedStamp.dezenaDia}
-                          onChange={(e) =>
-                            updateSelectedStamp({ dezenaDia: e.target.value })
                           }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
-                        >
-                          {spec.linha_data_dinamica.opcoes_digitos.map((d) => (
-                            <option key={d} value={d}>
-                              {d}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Unidade (X=7.55)
-                        </label>
-                        <select
-                          value={selectedStamp.unidadeDia}
-                          onChange={(e) =>
-                            updateSelectedStamp({ unidadeDia: e.target.value })
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
-                        >
-                          {spec.linha_data_dinamica.opcoes_digitos.map((d) => (
-                            <option key={d} value={d}>
-                              {d}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Mês (X=14.30)
-                        </label>
-                        <select
-                          value={selectedStamp.mes}
-                          onChange={(e) =>
-                            updateSelectedStamp({ mes: e.target.value })
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
-                        >
-                          {spec.linha_data_dinamica.opcoes_meses.map((m) => (
-                            <option key={m} value={m}>
-                              {m}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Ano (X=23.10)
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={4}
-                          value={selectedStamp.ano}
-                          onChange={(e) =>
-                            updateSelectedStamp({ ano: e.target.value })
-                          }
-                          list="anos-padrao"
-                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
-                        />
-                        <datalist id="anos-padrao">
-                          <option value="2026" />
-                          <option value="2027" />
-                        </datalist>
-                      </div>
+                        }}
+                        className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-bold transition ${
+                          selectedStamp.kind === 'image'
+                            ? 'bg-emerald-600 text-white shadow'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                        }`}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        Imagem / SVG
+                      </button>
                     </div>
+
+                    {/* A) CARIMBO MODE CONTROLS */}
+                    {(selectedStamp.kind || 'stamp') === 'stamp' && (
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Dia Rápido
+                          </label>
+                          <select
+                            value={`${selectedStamp.dezenaDia}${selectedStamp.unidadeDia}`}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              updateSelectedStamp({
+                                dezenaDia: val[0],
+                                unidadeDia: val[1],
+                              });
+                            }}
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                          >
+                            {Array.from({ length: 31 }, (_, i) =>
+                              String(i + 1).padStart(2, '0')
+                            ).map((d) => (
+                              <option key={d} value={d}>
+                                Dia {d}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Dezena (X=3.85)
+                          </label>
+                          <select
+                            value={selectedStamp.dezenaDia}
+                            onChange={(e) =>
+                              updateSelectedStamp({ dezenaDia: e.target.value })
+                            }
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                          >
+                            {spec.linha_data_dinamica.opcoes_digitos.map((d) => (
+                              <option key={d} value={d}>
+                                {d}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Unidade (X=7.55)
+                          </label>
+                          <select
+                            value={selectedStamp.unidadeDia}
+                            onChange={(e) =>
+                              updateSelectedStamp({
+                                unidadeDia: e.target.value,
+                              })
+                            }
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                          >
+                            {spec.linha_data_dinamica.opcoes_digitos.map((d) => (
+                              <option key={d} value={d}>
+                                {d}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Mês (X=14.30)
+                          </label>
+                          <select
+                            value={selectedStamp.mes}
+                            onChange={(e) =>
+                              updateSelectedStamp({ mes: e.target.value })
+                            }
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                          >
+                            {spec.linha_data_dinamica.opcoes_meses.map((m) => (
+                              <option key={m} value={m}>
+                                {m}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Ano (X=23.10)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={4}
+                            value={selectedStamp.ano}
+                            onChange={(e) =>
+                              updateSelectedStamp({ ano: e.target.value })
+                            }
+                            list="anos-padrao"
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                          />
+                          <datalist id="anos-padrao">
+                            <option value="2026" />
+                            <option value="2027" />
+                          </datalist>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* B) MANDALA GENERATOR CONTROLS */}
+                    {selectedStamp.kind === 'mandala' && (
+                      <div className="bg-slate-950/85 border border-amber-500/30 rounded-xl p-3 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                            <Flower2 className="w-3.5 h-3.5" />
+                            Estúdio Gerador de Mandalas Vetoriais
+                          </span>
+                          <span className="text-[10px] font-mono text-amber-400">
+                            Traço Contínuo p/ Plotter
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] text-slate-400 mb-1">
+                              Estilo de Mandala
+                            </label>
+                            <select
+                              value={
+                                selectedStamp.mandalaConfig?.preset ||
+                                'sacred_lotus'
+                              }
+                              onChange={(e) => {
+                                const presetId = e.target
+                                  .value as MandalaPresetId;
+                                const pInfo =
+                                  MANDALA_PRESETS.find(
+                                    (p) => p.id === presetId
+                                  ) || MANDALA_PRESETS[0];
+                                updateSelectedStamp({
+                                  label: `Mandala: ${pInfo.name}`,
+                                  mandalaConfig: {
+                                    ...(selectedStamp.mandalaConfig || {
+                                      detailLevel: 2,
+                                      innerStar: true,
+                                      outerDots: true,
+                                    }),
+                                    preset: presetId,
+                                    petals: pInfo.defaultPetals,
+                                    rings: pInfo.defaultRings,
+                                  },
+                                });
+                              }}
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            >
+                              {MANDALA_PRESETS.map((mp) => (
+                                <option key={mp.id} value={mp.id}>
+                                  ★ {mp.name} — {mp.description}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-[11px] mb-1">
+                              <span className="text-slate-400">
+                                Pétalas / Pontas:
+                              </span>
+                              <span className="font-mono font-bold text-amber-300">
+                                {selectedStamp.mandalaConfig?.petals ?? 12}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={4}
+                              max={36}
+                              step={2}
+                              value={selectedStamp.mandalaConfig?.petals ?? 12}
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  mandalaConfig: {
+                                    ...(selectedStamp.mandalaConfig || {
+                                      preset: 'sacred_lotus',
+                                      rings: 5,
+                                      detailLevel: 2,
+                                      innerStar: true,
+                                      outerDots: true,
+                                    }),
+                                    petals: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full accent-amber-500 cursor-pointer"
+                            />
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-[11px] mb-1">
+                              <span className="text-slate-400">
+                                Anéis Concêntricos:
+                              </span>
+                              <span className="font-mono font-bold text-amber-300">
+                                {selectedStamp.mandalaConfig?.rings ?? 5}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={2}
+                              max={10}
+                              step={1}
+                              value={selectedStamp.mandalaConfig?.rings ?? 5}
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  mandalaConfig: {
+                                    ...(selectedStamp.mandalaConfig || {
+                                      preset: 'sacred_lotus',
+                                      petals: 12,
+                                      detailLevel: 2,
+                                      innerStar: true,
+                                      outerDots: true,
+                                    }),
+                                    rings: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full accent-amber-500 cursor-pointer"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">
+                              Diâmetro / Tamanho (mm)
+                            </label>
+                            <input
+                              type="number"
+                              min={15}
+                              max={240}
+                              step={5}
+                              value={selectedStamp.widthMm || 80}
+                              onChange={(e) => {
+                                const sz = Math.max(
+                                  10,
+                                  Math.min(245, Number(e.target.value))
+                                );
+                                updateSelectedStamp({
+                                  widthMm: sz,
+                                  heightMm: sz,
+                                });
+                              }}
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">
+                              Nível de Detalhe / Filigrana
+                            </label>
+                            <select
+                              value={
+                                selectedStamp.mandalaConfig?.detailLevel ?? 2
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  mandalaConfig: {
+                                    ...(selectedStamp.mandalaConfig || {
+                                      preset: 'sacred_lotus',
+                                      petals: 12,
+                                      rings: 5,
+                                      innerStar: true,
+                                      outerDots: true,
+                                    }),
+                                    detailLevel: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            >
+                              <option value={1}>1 — Simples & Rápida</option>
+                              <option value={2}>2 — Detalhada (Padrão)</option>
+                              <option value={3}>3 — Alta Complexidade</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-300">
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={
+                                selectedStamp.mandalaConfig?.innerStar ?? true
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  mandalaConfig: {
+                                    ...(selectedStamp.mandalaConfig || {
+                                      preset: 'sacred_lotus',
+                                      petals: 12,
+                                      rings: 5,
+                                      detailLevel: 2,
+                                      outerDots: true,
+                                    }),
+                                    innerStar: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="accent-amber-500"
+                            />
+                            <span>Estrela Central</span>
+                          </label>
+
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={
+                                selectedStamp.mandalaConfig?.outerDots ?? true
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  mandalaConfig: {
+                                    ...(selectedStamp.mandalaConfig || {
+                                      preset: 'sacred_lotus',
+                                      petals: 12,
+                                      rings: 5,
+                                      detailLevel: 2,
+                                      innerStar: true,
+                                    }),
+                                    outerDots: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="accent-amber-500"
+                            />
+                            <span>Coroa de Pérolas Externa</span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* C) IMAGE / SVG VECTORIZER CONTROLS */}
+                    {selectedStamp.kind === 'image' && (
+                      <div className="bg-slate-950/85 border border-emerald-500/30 rounded-xl p-3 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            Vetorizador de Imagem / Mandala / Logo p/ Plotter
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shadow transition"
+                          >
+                            <Upload className="w-3 h-3" />
+                            Trocar Imagem / SVG
+                          </button>
+                        </div>
+
+                        {selectedStamp.imageConfig ? (
+                          <>
+                            <div className="flex items-center gap-3 bg-slate-900/90 border border-slate-800 rounded-lg p-2">
+                              <img
+                                src={selectedStamp.imageConfig.dataUrl}
+                                alt={selectedStamp.imageConfig.fileName}
+                                className="w-12 h-12 object-contain bg-white rounded border border-slate-700 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold text-white truncate">
+                                  {selectedStamp.imageConfig.fileName}
+                                </div>
+                                <div className="text-[11px] font-mono text-emerald-400">
+                                  {selectedStamp.imageConfig.cachedLocalPolylines
+                                    ?.length || 0}{' '}
+                                  caminhos extraídos{' '}
+                                  {isVectorizingImage && '• Processando...'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] text-slate-400 mb-1">
+                                  Modo de Traçado da Imagem
+                                </label>
+                                <select
+                                  value={selectedStamp.imageConfig.traceMode}
+                                  onChange={(e) => {
+                                    const nextCfg: ImageItemConfig = {
+                                      ...selectedStamp.imageConfig!,
+                                      traceMode: e.target
+                                        .value as ImageTraceMode,
+                                    };
+                                    handleRevectorizeImageStamp(
+                                      selectedStamp.id,
+                                      nextCfg,
+                                      selectedStamp.widthMm || 70,
+                                      selectedStamp.heightMm || 70
+                                    );
+                                  }}
+                                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                                >
+                                  <option value="contours">
+                                    ★ Contornos Limpos (Ideal p/ Mandalas, Logos e Desenhos)
+                                  </option>
+                                  <option value="contours_and_fill">
+                                    Contornos + Preenchimento Sólido
+                                  </option>
+                                  <option value="halftone_hatch">
+                                    Ondas Artísticas (Halftone p/ Fotos)
+                                  </option>
+                                  <option value="spiral_engraving">
+                                    Gravura em Espiral Contínua
+                                  </option>
+                                </select>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[11px] text-slate-400 mb-1">
+                                    Largura (mm)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={10}
+                                    max={245}
+                                    step={2}
+                                    value={selectedStamp.widthMm || 70}
+                                    onChange={(e) => {
+                                      const newW = Math.max(
+                                        10,
+                                        Math.min(245, Number(e.target.value))
+                                      );
+                                      const oldW = selectedStamp.widthMm || 70;
+                                      const oldH = selectedStamp.heightMm || 70;
+                                      const newH = Number(
+                                        ((newW / oldW) * oldH).toFixed(1)
+                                      );
+                                      handleRevectorizeImageStamp(
+                                        selectedStamp.id,
+                                        selectedStamp.imageConfig!,
+                                        newW,
+                                        newH
+                                      );
+                                    }}
+                                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] text-slate-400 mb-1">
+                                    Altura (mm)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={10}
+                                    max={245}
+                                    step={2}
+                                    value={selectedStamp.heightMm || 70}
+                                    onChange={(e) => {
+                                      const newH = Math.max(
+                                        10,
+                                        Math.min(245, Number(e.target.value))
+                                      );
+                                      handleRevectorizeImageStamp(
+                                        selectedStamp.id,
+                                        selectedStamp.imageConfig!,
+                                        selectedStamp.widthMm || 70,
+                                        newH
+                                      );
+                                    }}
+                                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <div className="flex justify-between text-[11px] mb-1">
+                                  <span className="text-slate-400">
+                                    Sensibilidade P&B (Limiar):
+                                  </span>
+                                  <span className="font-mono font-bold text-emerald-400">
+                                    {selectedStamp.imageConfig.threshold}
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={20}
+                                  max={240}
+                                  step={5}
+                                  value={selectedStamp.imageConfig.threshold}
+                                  onChange={(e) => {
+                                    const nextCfg: ImageItemConfig = {
+                                      ...selectedStamp.imageConfig!,
+                                      threshold: Number(e.target.value),
+                                    };
+                                    handleRevectorizeImageStamp(
+                                      selectedStamp.id,
+                                      nextCfg,
+                                      selectedStamp.widthMm || 70,
+                                      selectedStamp.heightMm || 70
+                                    );
+                                  }}
+                                  className="w-full accent-emerald-500 cursor-pointer"
+                                />
+                              </div>
+
+                              <div>
+                                <div className="flex justify-between text-[11px] mb-1">
+                                  <span className="text-slate-400">
+                                    Espaçamento de Linhas (mm):
+                                  </span>
+                                  <span className="font-mono font-bold text-emerald-400">
+                                    {selectedStamp.imageConfig.lineSpacingMm.toFixed(
+                                      2
+                                    )}{' '}
+                                    mm
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0.3}
+                                  max={2.0}
+                                  step={0.1}
+                                  value={
+                                    selectedStamp.imageConfig.lineSpacingMm
+                                  }
+                                  onChange={(e) => {
+                                    const nextCfg: ImageItemConfig = {
+                                      ...selectedStamp.imageConfig!,
+                                      lineSpacingMm: Number(e.target.value),
+                                    };
+                                    handleRevectorizeImageStamp(
+                                      selectedStamp.id,
+                                      nextCfg,
+                                      selectedStamp.widthMm || 70,
+                                      selectedStamp.heightMm || 70
+                                    );
+                                  }}
+                                  className="w-full accent-emerald-500 cursor-pointer"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between pt-1 text-xs text-slate-300">
+                              <label className="flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedStamp.imageConfig.invert}
+                                  onChange={(e) => {
+                                    const nextCfg: ImageItemConfig = {
+                                      ...selectedStamp.imageConfig!,
+                                      invert: e.target.checked,
+                                    };
+                                    handleRevectorizeImageStamp(
+                                      selectedStamp.id,
+                                      nextCfg,
+                                      selectedStamp.widthMm || 70,
+                                      selectedStamp.heightMm || 70
+                                    );
+                                  }}
+                                  className="accent-emerald-500"
+                                />
+                                <span>
+                                  Inverter Claro / Escuro (Fundo escuro)
+                                </span>
+                              </label>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-center py-4 space-y-2">
+                            <p className="text-xs text-slate-400">
+                              Envie qualquer imagem (PNG, JPG, WebP) ou vetor
+                              (.SVG) de mandala, desenho, assinatura ou logo.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                              Escolher Imagem ou SVG no Computador
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Position X, Y and Rotation */}
                     <div className="grid grid-cols-3 gap-2.5 pt-1">
@@ -623,12 +1447,12 @@ export function App() {
                       </div>
                     </div>
 
-                    {/* Mini Visualizador Interativo da Placa (Bambu Lab A1 256x256mm) */}
+                    {/* Mini Visualizador Interativo da Placa (Bambu Lab A1 256x256mm) - uses fast 60 FPS livePreviewSegments */}
                     <MiniPlateMap
                       stamps={stamps}
                       selectedStampId={selectedStamp.id}
                       config={config}
-                      segments={result.segments}
+                      segments={livePreviewSegments}
                       onMoveSelectedStamp={(newX, newY) =>
                         updateSelectedStamp({ xMm: newX, yMm: newY })
                       }
@@ -637,21 +1461,26 @@ export function App() {
                   </>
                 )}
 
-                {/* Multi-Stamp List on Sheet */}
+                {/* Multi-Piece List on Sheet */}
                 <div className="pt-2 border-t border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="text-xs font-semibold text-slate-300">
-                      Carimbos na Folha ({stamps.filter((s) => s.enabled).length} ativos)
+                      Peças na Mesa ({stamps.filter((s) => s.enabled).length}{' '}
+                      ativas)
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
+                        type="button"
                         onClick={() => {
                           const last = stamps[stamps.length - 1];
                           const nextId = String(Date.now());
                           const added: StampInstance = {
                             id: nextId,
+                            kind: 'stamp',
                             label: `Carimbo #${stamps.length + 1}`,
-                            xMm: last ? Number((last.xMm + 35).toFixed(1)) : 50,
+                            xMm: last
+                              ? Number((last.xMm + 35).toFixed(1))
+                              : 50,
                             yMm: last ? last.yMm : 50,
                             rotationDeg: 0,
                             dezenaDia: last ? last.dezenaDia : '0',
@@ -666,78 +1495,118 @@ export function App() {
                         className="flex items-center gap-1 px-2 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold"
                       >
                         <Plus className="w-3 h-3" />
-                        Adicionar
+                        + Carimbo
                       </button>
 
                       <button
-                        onClick={handleImportAll12Vistos}
+                        type="button"
+                        onClick={() => handleAddMandalaPiece('sacred_lotus')}
+                        className="flex items-center gap-1 px-2 py-1 rounded bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 text-[11px] font-semibold"
+                        title="Adicionar uma Mandala Vetorial na mesa"
+                      >
+                        <Flower2 className="w-3 h-3" />
+                        + Mandala
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
                         className="flex items-center gap-1 px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold"
+                        title="Importar uma Imagem (PNG/JPG) ou SVG como peça de plotagem"
+                      >
+                        <Upload className="w-3 h-3" />
+                        + Imagem/SVG
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleImportAll12Vistos}
+                        className="flex items-center gap-1 px-2 py-1 rounded bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 text-[11px] font-semibold"
                         title="Importar todos os 12 vistos catalogados com suas posições na folha"
                       >
                         <Layers className="w-3 h-3" />
-                        Importar Lote 12 Vistos
+                        Lote 12 Vistos
                       </button>
                     </div>
                   </div>
 
                   <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                    {stamps.map((st, idx) => (
-                      <div
-                        key={st.id}
-                        onClick={() => setSelectedStampId(st.id)}
-                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition ${
-                          selectedStamp?.id === st.id
-                            ? 'bg-indigo-950/60 border-indigo-500 text-white'
-                            : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={st.enabled}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              setStamps((prev) =>
-                                prev.map((item) =>
-                                  item.id === st.id
-                                    ? { ...item, enabled: e.target.checked }
-                                    : item
-                                )
-                              );
-                            }}
-                            className="accent-indigo-500"
-                          />
-                          <span className="font-mono font-semibold">
-                            #{idx + 1} • {st.dezenaDia}
-                            {st.unidadeDia} {st.mes} {st.ano}
-                          </span>
-                          {st.turma && (
-                            <span className="px-1.5 py-0.2 bg-slate-800 rounded text-[10px] text-slate-300">
-                              {st.turma}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] text-slate-400">
-                            ({st.xMm}, {st.yMm} mm)
-                          </span>
-                          {stamps.length > 1 && (
-                            <button
-                              onClick={(e) => {
+                    {stamps.map((st, idx) => {
+                      const k = st.kind || 'stamp';
+                      const itemTitle =
+                        k === 'mandala'
+                          ? st.label || 'Mandala Vetorial'
+                          : k === 'image'
+                            ? st.label ||
+                              `Imagem (${st.imageConfig?.fileName || ''})`
+                            : `${st.dezenaDia}${st.unidadeDia} ${st.mes} ${st.ano}`;
+                      return (
+                        <div
+                          key={st.id}
+                          onClick={() => setSelectedStampId(st.id)}
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition ${
+                            selectedStamp?.id === st.id
+                              ? 'bg-indigo-950/60 border-indigo-500 text-white'
+                              : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={st.enabled}
+                              onChange={(e) => {
                                 e.stopPropagation();
                                 setStamps((prev) =>
-                                  prev.filter((item) => item.id !== st.id)
+                                  prev.map((item) =>
+                                    item.id === st.id
+                                      ? { ...item, enabled: e.target.checked }
+                                      : item
+                                  )
                                 );
                               }}
-                              className="text-slate-500 hover:text-red-400"
-                              title="Remover carimbo"
+                              className="accent-indigo-500"
+                            />
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                k === 'mandala'
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : k === 'image'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : 'bg-indigo-500/20 text-indigo-300'
+                              }`}
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                              {k === 'mandala'
+                                ? 'Mandala'
+                                : k === 'image'
+                                  ? 'Imagem'
+                                  : 'Carimbo'}
+                            </span>
+                            <span className="font-mono font-semibold truncate max-w-[160px]">
+                              #{idx + 1} • {itemTitle}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] text-slate-400">
+                              ({st.xMm}, {st.yMm} mm)
+                            </span>
+                            {stamps.length > 1 && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setStamps((prev) =>
+                                    prev.filter((item) => item.id !== st.id)
+                                  );
+                                }}
+                                className="text-slate-500 hover:text-red-400"
+                                title="Remover peça"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </section>
@@ -1524,11 +2393,72 @@ export function App() {
               <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
-                    4. Renomear Arquivo, Envio Direto (Bambu Lab A1) & Exportação
+                    4. Gerar G-Code Final, Renomear & Enviar p/ Bambu Lab A1
                   </h2>
                   <span className="text-[11px] font-mono text-sky-400">
                     Wi-Fi LAN / .gcode.3mf / USB
                   </span>
+                </div>
+
+                {/* Modify-First -> Generate-GCode-After Bar */}
+                <div
+                  className={`rounded-xl p-3 border transition space-y-2 ${
+                    isGcodeDirty
+                      ? 'bg-amber-500/15 border-amber-500/50'
+                      : 'bg-emerald-500/10 border-emerald-500/30'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Zap
+                        className={`w-4 h-4 ${
+                          isGcodeDirty ? 'text-amber-400' : 'text-emerald-400'
+                        }`}
+                      />
+                      <div>
+                        <div className="text-xs font-bold text-white">
+                          {isGcodeDirty
+                            ? 'Modificações prontas no visualizador!'
+                            : 'Código G-Code 100% atualizado com a mesa'}
+                        </div>
+                        <div className="text-[10px] text-slate-300">
+                          Para não travar ao arrastar as peças, o G-Code pesado só é gerado quando você finalizar os ajustes.
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleCommitAndGenerateGcode}
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold shadow transition ${
+                        isGcodeDirty
+                          ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 animate-pulse'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      }`}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      {isGcodeDirty
+                        ? 'Gerar / Atualizar G-Code Agora'
+                        : 'Recalcular G-Code'}
+                    </button>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer pt-1 border-t border-slate-800/60">
+                    <input
+                      type="checkbox"
+                      checked={config.autoGenerateGcode ?? false}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          autoGenerateGcode: e.target.checked,
+                        }))
+                      }
+                      className="accent-indigo-500"
+                    />
+                    <span>
+                      Gerar G-Code automaticamente após cada movimento (desmarque para máxima velocidade)
+                    </span>
+                  </label>
                 </div>
 
                 {/* Custom Filename Input Box */}
@@ -1568,7 +2498,10 @@ export function App() {
                 {/* Primary Direct Send + Native Bambu .gcode.3mf Row */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
-                    onClick={() => setIsDirectSendOpen(true)}
+                    onClick={() => {
+                      handleCommitAndGenerateGcode();
+                      setIsDirectSendOpen(true);
+                    }}
                     className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-lg transition"
                   >
                     <Send className="w-4 h-4" />
@@ -1577,11 +2510,13 @@ export function App() {
 
                   <button
                     onClick={async () => {
+                      const latest = handleCommitAndGenerateGcode() || result;
+                      if (!latest) return;
                       const blob = await buildBambuGcode3mf(
-                        result.gcode,
-                        result.segments,
+                        latest.gcode,
+                        latest.segments,
                         effectiveFileBaseName,
-                        result.stats.estimatedTimeSec
+                        latest.stats.estimatedTimeSec
                       );
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
@@ -1602,13 +2537,15 @@ export function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
-                    onClick={() =>
+                    onClick={() => {
+                      const latest = handleCommitAndGenerateGcode() || result;
+                      if (!latest) return;
                       downloadFile(
-                        result.gcode,
+                        latest.gcode,
                         `${effectiveFileBaseName}.gcode`,
                         'text/plain;charset=utf-8'
-                      )
-                    }
+                      );
+                    }}
                     className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md transition"
                   >
                     <FileCode className="w-4 h-4" />
@@ -1616,13 +2553,15 @@ export function App() {
                   </button>
 
                   <button
-                    onClick={() =>
+                    onClick={() => {
+                      const latest = handleCommitAndGenerateGcode() || result;
+                      if (!latest) return;
                       downloadFile(
-                        result.dryRunGcode,
+                        latest.dryRunGcode,
                         `dry_run_${effectiveFileBaseName}.gcode`,
                         'text/plain;charset=utf-8'
-                      )
-                    }
+                      );
+                    }}
                     className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 text-xs font-semibold transition"
                     title="Percorre a caixa externa com a caneta levantada para testar alinhamento no papel"
                   >
@@ -1631,13 +2570,15 @@ export function App() {
                   </button>
 
                   <button
-                    onClick={() =>
+                    onClick={() => {
+                      const latest = handleCommitAndGenerateGcode() || result;
+                      if (!latest) return;
                       downloadFile(
-                        result.svg,
+                        latest.svg,
                         `${effectiveFileBaseName}_1to1.svg`,
                         'image/svg+xml;charset=utf-8'
-                      )
-                    }
+                      );
+                    }}
                     className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition"
                   >
                     <FileImage className="w-4 h-4" />
@@ -1649,13 +2590,22 @@ export function App() {
 
             {/* RIGHT COLUMN: Interactive Simulator + Stats + G-Code Viewer (7 cols on lg) */}
             <div className="lg:col-span-7 space-y-4">
-              {/* Interactive 2D Plotter Canvas */}
+              {/* Interactive 2D Plotter Canvas (uses 60 FPS livePreviewSegments and supports direct piece dragging) */}
               <PlotterCanvas
-                segments={result.segments}
+                segments={livePreviewSegments}
                 stamps={stamps}
+                selectedStampId={selectedStamp?.id || ''}
                 config={config}
                 showTravelG0={showTravelG0}
                 onToggleTravelG0={() => setShowTravelG0((v) => !v)}
+                onMoveStamp={(stampId, newX, newY) => {
+                  setStamps((prev) =>
+                    prev.map((s) =>
+                      s.id === stampId ? { ...s, xMm: newX, yMm: newY } : s
+                    )
+                  );
+                }}
+                onSelectStamp={(stampId) => setSelectedStampId(stampId)}
               />
 
               {/* Telemetry & Golden Validation Stats Cards */}
@@ -1716,7 +2666,7 @@ export function App() {
 
               {/* Raw G-Code Inspector */}
               <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-                <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800 bg-slate-900/90">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 bg-slate-900/90">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-indigo-400">
                       Inspeção de Código G-Code ({result.stats.totalLines} linhas)
@@ -1724,27 +2674,46 @@ export function App() {
                     <span className="text-[11px] font-mono text-slate-400">
                       {effectiveFileBaseName}.gcode
                     </span>
-                  </div>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(result.gcode);
-                      setCopiedGcode(true);
-                      setTimeout(() => setCopiedGcode(false), 2000);
-                    }}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition"
-                  >
-                    {copiedGcode ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        Copiado!
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        Copiar G-Code
-                      </>
+                    {isGcodeDirty && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        Aguardando atualização
+                      </span>
                     )}
-                  </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isGcodeDirty && (
+                      <button
+                        type="button"
+                        onClick={handleCommitAndGenerateGcode}
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow transition"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Atualizar Código G-Code
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        const latest = handleCommitAndGenerateGcode() || result;
+                        if (!latest) return;
+                        navigator.clipboard.writeText(latest.gcode);
+                        setCopiedGcode(true);
+                        setTimeout(() => setCopiedGcode(false), 2000);
+                      }}
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition"
+                    >
+                      {copiedGcode ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          Copiado!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          Copiar G-Code
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <textarea
                   readOnly

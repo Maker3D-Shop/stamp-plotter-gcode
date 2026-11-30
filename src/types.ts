@@ -11,11 +11,52 @@ export interface Polyline {
   group?: string;
 }
 
+export type StampItemKind = 'stamp' | 'mandala' | 'image';
+
+export type MandalaPresetId =
+  | 'sacred_lotus'
+  | 'geometric_star'
+  | 'sunburst_filigree'
+  | 'celtic_rose'
+  | 'aztec_sun';
+
+export interface MandalaConfig {
+  preset: MandalaPresetId;
+  petals: number;
+  rings: number;
+  detailLevel: number;
+  innerStar: boolean;
+  outerDots: boolean;
+}
+
+export type ImageTraceMode =
+  | 'contours'
+  | 'contours_and_fill'
+  | 'halftone_hatch'
+  | 'spiral_engraving';
+
+export interface ImageItemConfig {
+  dataUrl: string;
+  fileName: string;
+  isSvg: boolean;
+  rawSvgText?: string;
+  traceMode: ImageTraceMode;
+  threshold: number;
+  invert: boolean;
+  lineSpacingMm: number;
+  smoothing: number;
+  cachedLocalPolylines?: Polyline[];
+}
+
 export interface StampInstance {
   id: string;
+  kind?: StampItemKind;
   label?: string;
   xMm: number;
   yMm: number;
+  widthMm?: number;
+  heightMm?: number;
+  keepAspectRatio?: boolean;
   rotationDeg: number;
   dezenaDia: string;
   unidadeDia: string;
@@ -24,6 +65,8 @@ export interface StampInstance {
   enabled: boolean;
   turma?: string | null;
   capitulo?: string | null;
+  mandalaConfig?: MandalaConfig;
+  imageConfig?: ImageItemConfig;
 }
 
 export type HatchMode =
@@ -69,6 +112,7 @@ export interface PlotterConfig {
   letterThinningMm: number;
   stampEffectEnabled: boolean;
   stampZVariationMm: number;
+  autoGenerateGcode?: boolean;
 }
 
 export interface GCodeSegment {
