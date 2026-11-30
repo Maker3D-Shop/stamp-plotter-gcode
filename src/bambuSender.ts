@@ -21,7 +21,10 @@ async function renderPlateThumbnailBlob(
     ctx.fillRect(0, 0, 512, 512);
 
     // Find bounding box of G1 segments to center thumbnail nicely
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
     for (const seg of segments) {
       if (seg.type !== 'G1') continue;
       minX = Math.min(minX, seg.from.x, seg.to.x);
@@ -30,7 +33,10 @@ async function renderPlateThumbnailBlob(
       maxY = Math.max(maxY, seg.from.y, seg.to.y);
     }
     if (!isFinite(minX)) {
-      minX = 0; minY = 0; maxX = bedWidthMm; maxY = bedHeightMm;
+      minX = 0;
+      minY = 0;
+      maxX = bedWidthMm;
+      maxY = bedHeightMm;
     }
 
     const spanX = Math.max(20, maxX - minX + 10);
@@ -84,6 +90,7 @@ export async function buildBambuGcode3mf(
   <Default Extension="png" ContentType="image/png"/>
   <Default Extension="gcode" ContentType="text/x.gcode"/>
   <Default Extension="json" ContentType="application/json"/>
+  <Default Extension="config" ContentType="text/xml"/>
   <Default Extension="md5" ContentType="text/plain"/>
 </Types>`;
 
@@ -105,15 +112,24 @@ export async function buildBambuGcode3mf(
   </build>
 </model>`;
 
-  // Ensure Bambu header comment block is present at top of plate_1.gcode
+  // Ensure Bambu header + config block are present at top of plate_1.gcode so A1 firmware accepts auto-start
+  const predSec = Math.max(5, Math.ceil(estimatedTimeSec));
   const bambuHeader = [
     '; HEADER_BLOCK_START',
     '; BambuStudio 01.09.05.51',
-    `; model printing time: ${Math.ceil(estimatedTimeSec)}s; total estimated time: ${Math.ceil(estimatedTimeSec)}s`,
+    `; model printing time: ${predSec}s; total estimated time: ${predSec}s`,
     '; total layer number: 1',
     '; filament_diameter: 1.75',
     '; max_z_height: 12.00',
     '; HEADER_BLOCK_END',
+    '',
+    '; CONFIG_BLOCK_START',
+    '; printer_model = Bambu Lab A1',
+    '; nozzle_diameter = 0.4',
+    '; filament_type = PLA',
+    '; filament_ids = GFL99',
+    '; curr_bed_type = Textured PEI Plate',
+    '; CONFIG_BLOCK_END',
     '',
   ].join('\n');
 
@@ -122,13 +138,21 @@ export async function buildBambuGcode3mf(
 
   const sliceInfoConfig = `<?xml version="1.0" encoding="UTF-8"?>
 <config>
+  <header>
+    <header_item key="X-BBL-Client-Type" value="slicer"/>
+    <header_item key="X-BBL-Client-Version" value="01.09.05.51"/>
+  </header>
   <plate>
     <metadata key="index" value="1"/>
     <metadata key="printer_model_id" value="N2S"/>
     <metadata key="nozzle_diameters" value="0.4"/>
     <metadata key="gcode_file" value="Metadata/plate_1.gcode"/>
-    <metadata key="prediction" value="${Math.ceil(estimatedTimeSec)}"/>
+    <metadata key="thumbnail_file" value="Metadata/plate_1.png"/>
+    <metadata key="prediction" value="${predSec}"/>
     <metadata key="weight" value="0.01"/>
+    <metadata key="outside" value="false"/>
+    <metadata key="support_used" value="false"/>
+    <filament id="1" tray_info_idx="GFL99" type="PLA" color="#38BDF8" used_m="0.01" used_g="0.01"/>
   </plate>
 </config>`;
 
@@ -160,6 +184,7 @@ export interface BambuSendResponse {
   step: string;
   message: string;
   details?: string;
+  detectedSerial?: string;
 }
 
 /**
@@ -171,7 +196,8 @@ export async function checkLocalBridgeStatus(customBridgeUrl?: string): Promise<
 }> {
   const candidates = [
     customBridgeUrl?.replace(/\/+$/, ''),
-    window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost'
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname === 'localhost'
       ? ''
       : 'http://127.0.0.1:5173',
     'http://127.0.0.1:5173',
@@ -204,7 +230,6 @@ export async function checkLocalBridgeStatus(customBridgeUrl?: string): Promise<
 /**
  * Calls the local Node/Vite middleware `/api/bambu/send` which connects via FTPS (port 990) + MQTT over TLS (port 8883)
  * directly to the Bambu Lab A1 on the local Wi-Fi network.
- * Automatically routes to `http://127.0.0.1:5173/api/bambu/send` when the user is on GitHub Pages (`maker3d-shop.github.io`) so it never hits GitHub's static 405 error!
  */
 export async function sendToBambuA1ViaLocalBridge(
   config: BambuLanConfig,
@@ -220,6 +245,7 @@ export async function sendToBambuA1ViaLocalBridge(
     estimatedTimeSec
   );
   const arrayBuf = await blob3mf.arrayBuffer();
+  const md5_3mf = SparkMD5.ArrayBuffer.hash(arrayBuf).toUpperCase();
   const bytes = new Uint8Array(arrayBuf);
   let binary = '';
   for (let i = 0; i < bytes.byteLength; i++) {
@@ -230,7 +256,7 @@ export async function sendToBambuA1ViaLocalBridge(
   const bridgeCheck = await checkLocalBridgeStatus(config.bridgeUrl);
   if (!bridgeCheck.online) {
     throw new Error(
-      'A Ponte Local Wi-Fi (http://127.0.0.1:5173) não foi detectada em execução neste computador. Para enviar via FTPS/MQTT direto pelo Wi-Fi, mantenha a Ponte Local aberta (INICIAR_PONTE_BAMBU_A1.bat ou npm run dev), OU clique no botão abaixo para baixar o arquivo .gcode.3mf e enviar em 1 clique pelo Bambu Studio.'
+      'A Ponte Local Wi-Fi (http://127.0.0.1:5173) não está aberta neste momento. Você pode usar o botão "Modo Web Direto (GitHub Pages -> Bambu Studio / SD)" logo ao lado para plotar sem precisar do terminal!'
     );
   }
 
@@ -246,6 +272,7 @@ export async function sendToBambuA1ViaLocalBridge(
       rawGcodeFilename: `${filenameBase}.gcode`,
       rawGcode: gcode,
       base64_3mf,
+      md5_3mf,
     }),
   });
 

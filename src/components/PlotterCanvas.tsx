@@ -258,7 +258,9 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
             ? 'MANDALA'
             : s.kind === 'image'
               ? 'IMAGEM'
-              : 'CARIMBO';
+              : s.kind === 'handwriting'
+                ? 'ESCRITA'
+                : 'CARIMBO';
         ctx.fillText(
           `${kindTag} (${s.xMm.toFixed(1)}, ${s.yMm.toFixed(1)} mm)`,
           sx + 3,
@@ -292,7 +294,9 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    const baseLineW = Math.max(1.2, 0.22 * view.pxPerMm);
+    const tipMm = config.penTipDiameterMm || 0.25;
+    const baseLineW = Math.max(1.2, tipMm * view.pxPerMm);
+    const inkColor = config.penInkColorHex || '#38bdf8';
 
     // Use fast single-batch path drawing when dragging or when there are > 4500 segments for 60 FPS smoothness
     const useBatchedFastDraw =
@@ -309,15 +313,17 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
         const zOff = computeStampPressureZOffset(seg.to.x, seg.to.y, maxVar);
         const norm = Math.min(1, zOff / Math.max(0.01, maxVar));
         const alpha = Math.max(0.28, 1 - norm * 0.68);
-        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+        ctx.strokeStyle = inkColor;
+        ctx.globalAlpha = alpha;
         ctx.lineWidth = Math.max(0.7, baseLineW * (1 - norm * 0.45));
         ctx.beginPath();
         ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
         ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     } else {
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = inkColor;
       ctx.lineWidth = baseLineW;
       ctx.beginPath();
       for (let i = 0; i < limit; i++) {
@@ -425,25 +431,25 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
       onMoveStamp
     ) {
       const item = stamps.find((s) => s.id === draggedItemIdRef.current);
+      if (item?.locked) return;
       const sz = item ? getScaledSize(item) : { w: 29, h: 15 };
-      const newX = Number(
-        Math.max(
-          0,
-          Math.min(
-            config.bedWidthMm - sz.w,
-            dragStartRef.current.itemX + dxPx / view.pxPerMm
-          )
-        ).toFixed(1)
+      const snap = config.snapToGridMm && config.snapToGridMm > 0 ? config.snapToGridMm : 0.1;
+      const rawX = Math.max(
+        0,
+        Math.min(
+          config.bedWidthMm - sz.w,
+          dragStartRef.current.itemX + dxPx / view.pxPerMm
+        )
       );
-      const newY = Number(
-        Math.max(
-          0,
-          Math.min(
-            config.bedHeightMm - sz.h,
-            dragStartRef.current.itemY - dyPx / view.pxPerMm
-          )
-        ).toFixed(1)
+      const rawY = Math.max(
+        0,
+        Math.min(
+          config.bedHeightMm - sz.h,
+          dragStartRef.current.itemY - dyPx / view.pxPerMm
+        )
       );
+      const newX = Number((Math.round(rawX / snap) * snap).toFixed(1));
+      const newY = Number((Math.round(rawY / snap) * snap).toFixed(1));
       onMoveStamp(draggedItemIdRef.current, newX, newY);
       return;
     }

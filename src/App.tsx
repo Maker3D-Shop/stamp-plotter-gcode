@@ -3,26 +3,32 @@ import spec from '../data/stamp_geometry_spec.json';
 import vistosData from '../data/vistos_processados.json';
 import {
   GCodeResult,
+  HandwritingConfig,
+  HandwritingFillStyle,
+  HandwritingFontStyle,
   HatchMode,
   ImageItemConfig,
+  ImagePresetSilhouetteId,
   ImageTraceMode,
   MandalaConfig,
   MandalaPresetId,
   MoleculePassMode,
   PlotterConfig,
   StampInstance,
-  StampItemKind,
 } from './types';
 import {
   buildFastPreviewSegments,
   generateCompletePlotterOutput,
+  getCachedItemLocalGeometry,
   LoadedFonts,
   loadLocalFonts,
 } from './vectorEngine';
 import {
+  BUILTIN_SILHOUETTE_SVGS,
   MANDALA_PRESETS,
   vectorizeImageToPolylines,
 } from './mandalaAndImageEngine';
+import { HANDWRITING_TEXT_PRESETS } from './handwritingEngine';
 import { PlotterCanvas } from './components/PlotterCanvas';
 import { CatalogDrawer, ProcessedVisto } from './components/CatalogDrawer';
 import { DirectSendModal } from './components/DirectSendModal';
@@ -50,6 +56,13 @@ import {
   Upload,
   RefreshCw,
   Zap,
+  PenTool,
+  Plane,
+  FlipHorizontal,
+  FlipVertical,
+  Lock,
+  Unlock,
+  Dices,
 } from 'lucide-react';
 
 const PAPER_PRESETS = [
@@ -555,6 +568,142 @@ export function App() {
     setSelectedStampId(newId);
   };
 
+  // Load a built-in ready-to-plot Vector Silhouette (Airplane, Butterfly, Heart, Crown, Compass, Flask)
+  const handleLoadBuiltinSilhouette = async (
+    shapeId: ImagePresetSilhouetteId,
+    replaceCurrent = false
+  ) => {
+    const found = BUILTIN_SILHOUETTE_SVGS.find((s) => s.id === shapeId);
+    if (!found) return;
+    const svgDataUrl = `data:image/svg+xml;utf8,${encodeURIComponent(found.svg)}`;
+    const sizeMm = 70;
+    const imgCfg: ImageItemConfig = {
+      dataUrl: svgDataUrl,
+      fileName: `${found.name}.svg`,
+      isSvg: true,
+      rawSvgText: found.svg,
+      traceMode: 'silhouette_only',
+      threshold: 145,
+      edgeSensitivity: 42,
+      brightness: 0,
+      contrast: 0,
+      blurRadius: 0,
+      minAreaFilter: 4,
+      invert: false,
+      lineSpacingMm: 0.7,
+      smoothing: 1,
+      previewMode: 'color_plus_vectors',
+      presetShapeId: shapeId,
+      cachedLocalPolylines: [],
+    };
+    setIsVectorizingImage(true);
+    try {
+      imgCfg.cachedLocalPolylines = await vectorizeImageToPolylines(
+        imgCfg,
+        sizeMm,
+        sizeMm
+      );
+    } finally {
+      setIsVectorizingImage(false);
+    }
+
+    if (replaceCurrent && selectedStamp) {
+      updateSelectedStamp({
+        kind: 'image',
+        label: found.name,
+        widthMm: sizeMm,
+        heightMm: sizeMm,
+        imageConfig: imgCfg,
+      });
+    } else {
+      const newId = String(Date.now());
+      const centerX = Number(
+        Math.max(10, (config.bedWidthMm - sizeMm) / 2).toFixed(1)
+      );
+      const centerY = Number(
+        Math.max(10, (config.bedHeightMm - sizeMm) / 2).toFixed(1)
+      );
+      const newItem: StampInstance = {
+        id: newId,
+        kind: 'image',
+        label: found.name,
+        xMm: centerX,
+        yMm: centerY,
+        widthMm: sizeMm,
+        heightMm: sizeMm,
+        rotationDeg: 0,
+        dezenaDia: '0',
+        unidadeDia: '7',
+        mes: 'OUT.',
+        ano: '2026',
+        enabled: true,
+        imageConfig: imgCfg,
+      };
+      setStamps((prev) => [...prev, newItem]);
+      setSelectedStampId(newId);
+    }
+  };
+
+  // Add a new Human Handwriting / Connected Cursive ("hello" Apple style) piece
+  const handleAddHandwritingPiece = () => {
+    const newId = String(Date.now());
+    const defaultHw: HandwritingConfig = {
+      text: 'hello\nEducação com coração!',
+      fontStyle: 'cursive_connected_hello',
+      fillStyle: 'single_stroke',
+      fontSizeMm: 11,
+      lineSpacingMult: 1.45,
+      letterSpacingMm: 0.0,
+      slantDeg: 4,
+      connectCursiveLetters: true,
+      humanPerfectionPct: 84,
+      baselineWaveMm: 0.35,
+      sizeJitterPct: 8,
+      angleJitterDeg: 4,
+      tremorAmplitudeMm: 0.09,
+      tremorFrequency: 1.8,
+      randomSeed: 42,
+      notebookRuledLines: false,
+      underlineFlourish: true,
+      frameStyle: 'none',
+    };
+    const hwItem: StampInstance = {
+      id: newId,
+      kind: 'handwriting',
+      label: 'Escrita Humana / Cursiva',
+      xMm: 60,
+      yMm: 110,
+      widthMm: 95,
+      heightMm: 34,
+      rotationDeg: 0,
+      dezenaDia: '0',
+      unidadeDia: '7',
+      mes: 'OUT.',
+      ano: '2026',
+      enabled: true,
+      handwritingConfig: defaultHw,
+    };
+    setStamps((prev) => [...prev, hwItem]);
+    setSelectedStampId(newId);
+  };
+
+  // Duplicate currently selected piece on the plate
+  const handleDuplicateSelectedPiece = () => {
+    if (!selectedStamp) return;
+    const newId = String(Date.now());
+    const copy: StampInstance = {
+      ...JSON.parse(JSON.stringify(selectedStamp)),
+      id: newId,
+      label: `${selectedStamp.label || 'Peça'} (Cópia)`,
+      xMm: Number(
+        Math.min(config.bedWidthMm - 25, selectedStamp.xMm + 20).toFixed(1)
+      ),
+      yMm: Number(Math.max(10, selectedStamp.yMm - 15).toFixed(1)),
+    };
+    setStamps((prev) => [...prev, copy]);
+    setSelectedStampId(newId);
+  };
+
   // Download helper
   const downloadFile = (content: string, filename: string, mime: string) => {
     const blob = new Blob([content], { type: mime });
@@ -741,8 +890,8 @@ export function App() {
 
                 {selectedStamp && (
                   <>
-                    {/* Mode Switcher for Selected Piece: Carimbo | Mandala | Imagem / SVG */}
-                    <div className="grid grid-cols-3 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                    {/* Mode Switcher for Selected Piece: Carimbo | Mandala | Imagem / Silhueta | Escrita Humana & Cursiva */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
                       <button
                         type="button"
                         onClick={() =>
@@ -788,14 +937,14 @@ export function App() {
                         }`}
                       >
                         <Flower2 className="w-3.5 h-3.5" />
-                        Gerar Mandala
+                        Mandala
                       </button>
 
                       <button
                         type="button"
                         onClick={() => {
                           if (!selectedStamp.imageConfig) {
-                            fileInputRef.current?.click();
+                            handleLoadBuiltinSilhouette('airplane_jet', true);
                           } else {
                             updateSelectedStamp({
                               kind: 'image',
@@ -811,7 +960,49 @@ export function App() {
                         }`}
                       >
                         <ImageIcon className="w-3.5 h-3.5" />
-                        Imagem / SVG
+                        Imagem / Silhueta
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const defaultHw: HandwritingConfig =
+                            selectedStamp.handwritingConfig || {
+                              text: 'hello\nEducação com coração!',
+                              fontStyle: 'cursive_connected_hello',
+                              fillStyle: 'single_stroke',
+                              fontSizeMm: 11,
+                              lineSpacingMult: 1.45,
+                              letterSpacingMm: 0.0,
+                              slantDeg: 4,
+                              connectCursiveLetters: true,
+                              humanPerfectionPct: 84,
+                              baselineWaveMm: 0.35,
+                              sizeJitterPct: 8,
+                              angleJitterDeg: 4,
+                              tremorAmplitudeMm: 0.09,
+                              tremorFrequency: 1.8,
+                              randomSeed: 42,
+                              notebookRuledLines: false,
+                              underlineFlourish: true,
+                              frameStyle: 'none',
+                            };
+                          updateSelectedStamp({
+                            kind: 'handwriting',
+                            label: 'Escrita Humana / Cursiva',
+                            widthMm: selectedStamp.widthMm || 95,
+                            heightMm: selectedStamp.heightMm || 34,
+                            handwritingConfig: defaultHw,
+                          });
+                        }}
+                        className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-bold transition ${
+                          selectedStamp.kind === 'handwriting'
+                            ? 'bg-pink-600 text-white shadow'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                        }`}
+                      >
+                        <PenTool className="w-3.5 h-3.5" />
+                        Escrita Humana
                       </button>
                     </div>
 
@@ -1153,13 +1344,13 @@ export function App() {
                       </div>
                     )}
 
-                    {/* C) IMAGE / SVG VECTORIZER CONTROLS */}
+                    {/* C) IMAGE / SVG / SILHOUETTE VECTORIZER CONTROLS */}
                     {selectedStamp.kind === 'image' && (
                       <div className="bg-slate-950/85 border border-emerald-500/30 rounded-xl p-3 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
                             <ImageIcon className="w-3.5 h-3.5" />
-                            Vetorizador de Imagem / Mandala / Logo p/ Plotter
+                            Vetorizador de Imagem, Silhueta & Fotos Coloridas
                           </span>
                           <button
                             type="button"
@@ -1167,35 +1358,95 @@ export function App() {
                             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shadow transition"
                           >
                             <Upload className="w-3 h-3" />
-                            Trocar Imagem / SVG
+                            Enviar Minha Foto / SVG
                           </button>
+                        </div>
+
+                        {/* Quick Built-in Silhouettes Bar (Airplane, Butterfly, Heart, Crown, Compass, Flask) */}
+                        <div className="space-y-1">
+                          <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block">
+                            Silhuetas Prontas em 1 Clique (ou envie qualquer foto sua):
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {BUILTIN_SILHOUETTE_SVGS.map((sh) => (
+                              <button
+                                key={sh.id}
+                                type="button"
+                                onClick={() =>
+                                  handleLoadBuiltinSilhouette(sh.id, true)
+                                }
+                                className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition ${
+                                  selectedStamp.imageConfig?.presetShapeId ===
+                                  sh.id
+                                    ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 font-bold'
+                                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                                }`}
+                              >
+                                <Plane className="w-3 h-3" />
+                                {sh.name}
+                              </button>
+                            ))}
+                          </div>
                         </div>
 
                         {selectedStamp.imageConfig ? (
                           <>
-                            <div className="flex items-center gap-3 bg-slate-900/90 border border-slate-800 rounded-lg p-2">
-                              <img
-                                src={selectedStamp.imageConfig.dataUrl}
-                                alt={selectedStamp.imageConfig.fileName}
-                                className="w-12 h-12 object-contain bg-white rounded border border-slate-700 shrink-0"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="text-xs font-semibold text-white truncate">
-                                  {selectedStamp.imageConfig.fileName}
+                            {/* Side-by-Side Color Original + Extracted Vector Overlay Preview */}
+                            <div className="grid grid-cols-2 gap-2.5 bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-semibold text-slate-400 block">
+                                  1. Imagem Original (Colorida):
+                                </span>
+                                <div className="h-28 bg-slate-950 rounded-lg border border-slate-800 flex items-center justify-center p-1.5 overflow-hidden">
+                                  <img
+                                    src={selectedStamp.imageConfig.dataUrl}
+                                    alt={selectedStamp.imageConfig.fileName}
+                                    className="max-h-full max-w-full object-contain rounded"
+                                  />
                                 </div>
-                                <div className="text-[11px] font-mono text-emerald-400">
-                                  {selectedStamp.imageConfig.cachedLocalPolylines
-                                    ?.length || 0}{' '}
-                                  caminhos extraídos{' '}
-                                  {isVectorizingImage && '• Processando...'}
+                              </div>
+
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-semibold text-emerald-400 block">
+                                  2. Prévia Real dos Traços ({selectedStamp.imageConfig.cachedLocalPolylines?.length || 0} linhas):
+                                </span>
+                                <div className="h-28 bg-slate-950 rounded-lg border border-emerald-500/30 flex items-center justify-center p-1.5 overflow-hidden">
+                                  <svg
+                                    viewBox={`0 0 ${selectedStamp.widthMm || 70} ${selectedStamp.heightMm || 70}`}
+                                    className="w-full h-full"
+                                  >
+                                    {(
+                                      selectedStamp.imageConfig
+                                        .cachedLocalPolylines || []
+                                    ).map((poly, pIdx) => {
+                                      if (poly.points.length < 2) return null;
+                                      const d = poly.points
+                                        .map(
+                                          (pt, i) =>
+                                            `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`
+                                        )
+                                        .join('');
+                                      return (
+                                        <path
+                                          key={pIdx}
+                                          d={d}
+                                          fill="none"
+                                          stroke="#34d399"
+                                          strokeWidth={0.55}
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                        />
+                                      );
+                                    })}
+                                  </svg>
                                 </div>
                               </div>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              <div>
+                              <div className="sm:col-span-2">
                                 <label className="block text-[11px] text-slate-400 mb-1">
-                                  Modo de Traçado da Imagem
+                                  Modo de Impressão / Vetorização da Imagem
                                 </label>
                                 <select
                                   value={selectedStamp.imageConfig.traceMode}
@@ -1212,19 +1463,31 @@ export function App() {
                                       selectedStamp.heightMm || 70
                                     );
                                   }}
-                                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                                  className="w-full bg-slate-900 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-xs text-white font-medium"
                                 >
+                                  <option value="silhouette_only">
+                                    ★ 1. Apenas Silhueta Externa (Ex.: Avião, Recorte Limpo sem detalhes internos)
+                                  </option>
+                                  <option value="smart_edges">
+                                    ★ 2. Bordas Inteligentes p/ Fotos Coloridas (Detector Sobel — Não depende de P&B!)
+                                  </option>
+                                  <option value="multi_tone">
+                                    ★ 3. Multi-Tons Fotográfico (3 Camadas de Sombra + Meio-Tom + Luz)
+                                  </option>
                                   <option value="contours">
-                                    ★ Contornos Limpos (Ideal p/ Mandalas, Logos e Desenhos)
+                                    4. Contornos Completos (Internos + Externos p/ Mandalas e Logos)
                                   </option>
                                   <option value="contours_and_fill">
-                                    Contornos + Preenchimento Sólido
+                                    5. Contornos + Preenchimento Sólido
+                                  </option>
+                                  <option value="cross_hatch">
+                                    6. Hachura Cruzada Artística (Cross-Hatch X/Y)
                                   </option>
                                   <option value="halftone_hatch">
-                                    Ondas Artísticas (Halftone p/ Fotos)
+                                    7. Ondas Artísticas (Halftone p/ Retratos)
                                   </option>
                                   <option value="spiral_engraving">
-                                    Gravura em Espiral Contínua
+                                    8. Gravura em Espiral Contínua
                                   </option>
                                 </select>
                               </div>
@@ -1287,25 +1550,96 @@ export function App() {
                                 </div>
                               </div>
 
+                              {selectedStamp.imageConfig.traceMode ===
+                              'smart_edges' ? (
+                                <div>
+                                  <div className="flex justify-between text-[11px] mb-1">
+                                    <span className="text-slate-400">
+                                      Sensibilidade de Bordas (Foto Colorida):
+                                    </span>
+                                    <span className="font-mono font-bold text-emerald-400">
+                                      {selectedStamp.imageConfig
+                                        .edgeSensitivity ?? 42}
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={12}
+                                    max={120}
+                                    step={2}
+                                    value={
+                                      selectedStamp.imageConfig
+                                        .edgeSensitivity ?? 42
+                                    }
+                                    onChange={(e) => {
+                                      const nextCfg: ImageItemConfig = {
+                                        ...selectedStamp.imageConfig!,
+                                        edgeSensitivity: Number(e.target.value),
+                                      };
+                                      handleRevectorizeImageStamp(
+                                        selectedStamp.id,
+                                        nextCfg,
+                                        selectedStamp.widthMm || 70,
+                                        selectedStamp.heightMm || 70
+                                      );
+                                    }}
+                                    className="w-full accent-emerald-500 cursor-pointer"
+                                  />
+                                </div>
+                              ) : (
+                                <div>
+                                  <div className="flex justify-between text-[11px] mb-1">
+                                    <span className="text-slate-400">
+                                      Corte de Luz / Sombra:
+                                    </span>
+                                    <span className="font-mono font-bold text-emerald-400">
+                                      {selectedStamp.imageConfig.threshold}
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={20}
+                                    max={240}
+                                    step={5}
+                                    value={selectedStamp.imageConfig.threshold}
+                                    onChange={(e) => {
+                                      const nextCfg: ImageItemConfig = {
+                                        ...selectedStamp.imageConfig!,
+                                        threshold: Number(e.target.value),
+                                      };
+                                      handleRevectorizeImageStamp(
+                                        selectedStamp.id,
+                                        nextCfg,
+                                        selectedStamp.widthMm || 70,
+                                        selectedStamp.heightMm || 70
+                                      );
+                                    }}
+                                    className="w-full accent-emerald-500 cursor-pointer"
+                                  />
+                                </div>
+                              )}
+
                               <div>
                                 <div className="flex justify-between text-[11px] mb-1">
                                   <span className="text-slate-400">
-                                    Sensibilidade P&B (Limiar):
+                                    Realce de Contraste da Foto:
                                   </span>
                                   <span className="font-mono font-bold text-emerald-400">
-                                    {selectedStamp.imageConfig.threshold}
+                                    {selectedStamp.imageConfig.contrast ?? 0}
                                   </span>
                                 </div>
                                 <input
                                   type="range"
-                                  min={20}
-                                  max={240}
+                                  min={-60}
+                                  max={100}
                                   step={5}
-                                  value={selectedStamp.imageConfig.threshold}
+                                  value={
+                                    selectedStamp.imageConfig.contrast ?? 0
+                                  }
                                   onChange={(e) => {
                                     const nextCfg: ImageItemConfig = {
                                       ...selectedStamp.imageConfig!,
-                                      threshold: Number(e.target.value),
+                                      contrast: Number(e.target.value),
                                     };
                                     handleRevectorizeImageStamp(
                                       selectedStamp.id,
@@ -1321,27 +1655,22 @@ export function App() {
                               <div>
                                 <div className="flex justify-between text-[11px] mb-1">
                                   <span className="text-slate-400">
-                                    Espaçamento de Linhas (mm):
+                                    Suavização / Limpeza de Ruído:
                                   </span>
                                   <span className="font-mono font-bold text-emerald-400">
-                                    {selectedStamp.imageConfig.lineSpacingMm.toFixed(
-                                      2
-                                    )}{' '}
-                                    mm
+                                    Nível {selectedStamp.imageConfig.smoothing}
                                   </span>
                                 </div>
                                 <input
                                   type="range"
-                                  min={0.3}
-                                  max={2.0}
-                                  step={0.1}
-                                  value={
-                                    selectedStamp.imageConfig.lineSpacingMm
-                                  }
+                                  min={0}
+                                  max={3}
+                                  step={1}
+                                  value={selectedStamp.imageConfig.smoothing}
                                   onChange={(e) => {
                                     const nextCfg: ImageItemConfig = {
                                       ...selectedStamp.imageConfig!,
-                                      lineSpacingMm: Number(e.target.value),
+                                      smoothing: Number(e.target.value),
                                     };
                                     handleRevectorizeImageStamp(
                                       selectedStamp.id,
@@ -1375,7 +1704,7 @@ export function App() {
                                   className="accent-emerald-500"
                                 />
                                 <span>
-                                  Inverter Claro / Escuro (Fundo escuro)
+                                  Inverter Claro / Escuro (Para fotos com fundo escuro)
                                 </span>
                               </label>
                             </div>
@@ -1383,8 +1712,7 @@ export function App() {
                         ) : (
                           <div className="text-center py-4 space-y-2">
                             <p className="text-xs text-slate-400">
-                              Envie qualquer imagem (PNG, JPG, WebP) ou vetor
-                              (.SVG) de mandala, desenho, assinatura ou logo.
+                              Envie qualquer foto, silhueta de avião, mandala ou SVG.
                             </p>
                             <button
                               type="button"
@@ -1399,51 +1727,609 @@ export function App() {
                       </div>
                     )}
 
-                    {/* Position X, Y and Rotation */}
-                    <div className="grid grid-cols-3 gap-2.5 pt-1">
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Posição X (mm)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={selectedStamp.xMm}
-                          onChange={(e) =>
-                            updateSelectedStamp({ xMm: Number(e.target.value) })
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
-                        />
+                    {/* D) HUMAN HANDWRITING & CONNECTED CURSIVE ("hello" Apple style) STUDIO */}
+                    {selectedStamp.kind === 'handwriting' && (
+                      <div className="bg-slate-950/85 border border-pink-500/30 rounded-xl p-3 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-pink-300 flex items-center gap-1.5">
+                            <PenTool className="w-3.5 h-3.5" />
+                            Estúdio de Escrita Humana & Caligrafia Cursiva ("hello" Apple)
+                          </span>
+                          <span className="text-[10px] font-mono text-pink-400">
+                            Suporte a Acentos, ç & Tremor Humano
+                          </span>
+                        </div>
+
+                        {/* Quick Text Presets */}
+                        <div className="flex flex-wrap gap-1.5">
+                          {HANDWRITING_TEXT_PRESETS.map((pr, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => {
+                                const base =
+                                  selectedStamp.handwritingConfig || {
+                                    fillStyle: 'single_stroke',
+                                    fontSizeMm: 11,
+                                    lineSpacingMult: 1.45,
+                                    letterSpacingMm: 0,
+                                    slantDeg: 4,
+                                    connectCursiveLetters: true,
+                                    baselineWaveMm: 0.35,
+                                    sizeJitterPct: 8,
+                                    angleJitterDeg: 4,
+                                    tremorAmplitudeMm: 0.09,
+                                    tremorFrequency: 1.8,
+                                    randomSeed: 42,
+                                    notebookRuledLines: false,
+                                    underlineFlourish: true,
+                                    frameStyle: 'none',
+                                  };
+                                updateSelectedStamp({
+                                  handwritingConfig: {
+                                    ...base,
+                                    text: pr.text,
+                                    fontStyle: pr.style,
+                                    humanPerfectionPct: pr.perfectionPct,
+                                  },
+                                });
+                              }}
+                              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-pink-200 transition"
+                            >
+                              {pr.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Multi-line Text Input with accents and ç */}
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Texto para Escrever (suporta múltiplas linhas, acentos á, é, ã, õ, ê e ç):
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={
+                              selectedStamp.handwritingConfig?.text ?? 'hello'
+                            }
+                            onChange={(e) => {
+                              const nextText = e.target.value;
+                              const base = selectedStamp.handwritingConfig!;
+                              updateSelectedStamp({
+                                label: `Escrita: ${nextText.split('\n')[0].slice(0, 18)}`,
+                                handwritingConfig: {
+                                  ...base,
+                                  text: nextText,
+                                },
+                              });
+                            }}
+                            placeholder="Digite aqui seu texto com acentos, ç, frases ou hello..."
+                            className="w-full bg-slate-900 border border-slate-700 focus:border-pink-500 rounded-lg p-2 text-xs text-white focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">
+                              Fonte / Caligrafia
+                            </label>
+                            <select
+                              value={
+                                selectedStamp.handwritingConfig?.fontStyle ||
+                                'cursive_connected_hello'
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  handwritingConfig: {
+                                    ...selectedStamp.handwritingConfig!,
+                                    fontStyle: e.target
+                                      .value as HandwritingFontStyle,
+                                  },
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="cursive_connected_hello">
+                                ★ Cursiva Conectada ("hello" da Apple / Letra Emendada)
+                              </option>
+                              <option value="school_script">
+                                ★ Caderno de Caligrafia Escolar Inclinada
+                              </option>
+                              <option value="human_casual_hand">
+                                ★ Manuscrita Humana Natural (Letra de Mão)
+                              </option>
+                              <option value="architect_clean">
+                                Técnica / Arquiteto Limpa
+                              </option>
+                              <option value="calligraphy_bold">
+                                Marcador Caligráfico Forte
+                              </option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">
+                              Preenchimento da Caneta
+                            </label>
+                            <select
+                              value={
+                                selectedStamp.handwritingConfig?.fillStyle ||
+                                'single_stroke'
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  handwritingConfig: {
+                                    ...selectedStamp.handwritingConfig!,
+                                    fillStyle: e.target
+                                      .value as HandwritingFillStyle,
+                                  },
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="single_stroke">
+                                Traço Fino de Caneta (Rápido & Natural)
+                              </option>
+                              <option value="double_contour">
+                                Duplo Contorno Caligráfico
+                              </option>
+                              <option value="concentric_ink">
+                                Preenchimento Tinta Cheia (Espiral Contínua)
+                              </option>
+                              <option value="diagonal_shade">
+                                Sombreado Diagonal 45°
+                              </option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-[11px] mb-1">
+                              <span className="text-slate-400">
+                                Tamanho da Letra (mm):
+                              </span>
+                              <span className="font-mono font-bold text-pink-300">
+                                {selectedStamp.handwritingConfig?.fontSizeMm ??
+                                  11}{' '}
+                                mm
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={3}
+                              max={35}
+                              step={0.5}
+                              value={
+                                selectedStamp.handwritingConfig?.fontSizeMm ??
+                                11
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  handwritingConfig: {
+                                    ...selectedStamp.handwritingConfig!,
+                                    fontSizeMm: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full accent-pink-500 cursor-pointer"
+                            />
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-[11px] mb-1">
+                              <span className="text-slate-400">
+                                Inclinação Caligráfica (°):
+                              </span>
+                              <span className="font-mono font-bold text-pink-300">
+                                {selectedStamp.handwritingConfig?.slantDeg ?? 4}
+                                °
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-15}
+                              max={25}
+                              step={1}
+                              value={
+                                selectedStamp.handwritingConfig?.slantDeg ?? 4
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  handwritingConfig: {
+                                    ...selectedStamp.handwritingConfig!,
+                                    slantDeg: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full accent-pink-500 cursor-pointer"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Human Perfection vs Organic Anomalies & Vibrations Box */}
+                        <div className="bg-slate-900/90 border border-pink-500/25 rounded-xl p-2.5 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-pink-300">
+                              Perfeição vs. Imperfeições / Vibrações Humanas:
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-pink-400">
+                                {selectedStamp.handwritingConfig
+                                  ?.humanPerfectionPct ?? 84}
+                                % Perfeita
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSelectedStamp({
+                                    handwritingConfig: {
+                                      ...selectedStamp.handwritingConfig!,
+                                      randomSeed: Math.floor(
+                                        Math.random() * 9999
+                                      ),
+                                    },
+                                  })
+                                }
+                                className="flex items-center gap-1 px-2 py-0.5 rounded bg-pink-500/20 hover:bg-pink-500/30 text-pink-200 border border-pink-500/30 text-[10px] font-semibold"
+                                title="Gerar nova variação orgânica de mão humana"
+                              >
+                                <Dices className="w-3 h-3" />
+                                Variar Mão
+                              </button>
+                            </div>
+                          </div>
+
+                          <input
+                            type="range"
+                            min={15}
+                            max={100}
+                            step={1}
+                            value={
+                              selectedStamp.handwritingConfig
+                                ?.humanPerfectionPct ?? 84
+                            }
+                            onChange={(e) =>
+                              updateSelectedStamp({
+                                handwritingConfig: {
+                                  ...selectedStamp.handwritingConfig!,
+                                  humanPerfectionPct: Number(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-pink-500 cursor-pointer"
+                          />
+                          <div className="flex justify-between text-[10px] text-slate-400">
+                            <span>← Mais Humana (Tremor, Ondulação & Anomalias)</span>
+                            <span>100% Perfeita ( Caligrafia Robótica ) →</span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            <div>
+                              <div className="flex justify-between text-[10px] text-slate-400">
+                                <span>Vibração / Tremor da Mão:</span>
+                                <span className="font-mono text-pink-300">
+                                  {(
+                                    selectedStamp.handwritingConfig
+                                      ?.tremorAmplitudeMm ?? 0.09
+                                  ).toFixed(2)}{' '}
+                                  mm
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={0.35}
+                                step={0.01}
+                                value={
+                                  selectedStamp.handwritingConfig
+                                    ?.tremorAmplitudeMm ?? 0.09
+                                }
+                                onChange={(e) =>
+                                  updateSelectedStamp({
+                                    handwritingConfig: {
+                                      ...selectedStamp.handwritingConfig!,
+                                      tremorAmplitudeMm: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full accent-pink-500 cursor-pointer"
+                              />
+                            </div>
+
+                            <div>
+                              <div className="flex justify-between text-[10px] text-slate-400">
+                                <span>Ondulação da Linha:</span>
+                                <span className="font-mono text-pink-300">
+                                  {(
+                                    selectedStamp.handwritingConfig
+                                      ?.baselineWaveMm ?? 0.35
+                                  ).toFixed(2)}{' '}
+                                  mm
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={1.5}
+                                step={0.05}
+                                value={
+                                  selectedStamp.handwritingConfig
+                                    ?.baselineWaveMm ?? 0.35
+                                }
+                                onChange={(e) =>
+                                  updateSelectedStamp({
+                                    handwritingConfig: {
+                                      ...selectedStamp.handwritingConfig!,
+                                      baselineWaveMm: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full accent-pink-500 cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-300">
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={
+                                selectedStamp.handwritingConfig
+                                  ?.connectCursiveLetters ?? true
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  handwritingConfig: {
+                                    ...selectedStamp.handwritingConfig!,
+                                    connectCursiveLetters: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="accent-pink-500"
+                            />
+                            <span>
+                              Unir Letras Cursivas ("hello" emendado)
+                            </span>
+                          </label>
+
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={
+                                selectedStamp.handwritingConfig
+                                  ?.underlineFlourish ?? true
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  handwritingConfig: {
+                                    ...selectedStamp.handwritingConfig!,
+                                    underlineFlourish: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="accent-pink-500"
+                            />
+                            <span>Rúbrica / Sublinhado</span>
+                          </label>
+
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={
+                                selectedStamp.handwritingConfig
+                                  ?.notebookRuledLines ?? false
+                              }
+                              onChange={(e) =>
+                                updateSelectedStamp({
+                                  handwritingConfig: {
+                                    ...selectedStamp.handwritingConfig!,
+                                    notebookRuledLines: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="accent-pink-500"
+                            />
+                            <span>Linhas de Caderno</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-1">
+                          <span className="text-[11px] text-slate-400">
+                            Moldura Decorativa:
+                          </span>
+                          <select
+                            value={
+                              selectedStamp.handwritingConfig?.frameStyle ||
+                              'none'
+                            }
+                            onChange={(e) =>
+                              updateSelectedStamp({
+                                handwritingConfig: {
+                                  ...selectedStamp.handwritingConfig!,
+                                  frameStyle: e.target.value as any,
+                                },
+                              })
+                            }
+                            className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white"
+                          >
+                            <option value="none">Sem Moldura</option>
+                            <option value="rounded_box">
+                              Cartão com Bordas Arredondadas
+                            </option>
+                            <option value="double_badge">
+                              Brasão Duplo Clássico
+                            </option>
+                            <option value="ornate_corners">
+                              Cantoneiras Imperiais
+                            </option>
+                          </select>
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Posição Y (mm)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={selectedStamp.yMm}
-                          onChange={(e) =>
-                            updateSelectedStamp({ yMm: Number(e.target.value) })
-                          }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
-                        />
+                    )}
+
+                    {/* Position X, Y, Rotation + Quick Transform & Alignment Toolbar */}
+                    <div className="space-y-2 pt-1">
+                      <div className="grid grid-cols-4 gap-2">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Posição X (mm)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            disabled={selectedStamp.locked}
+                            value={selectedStamp.xMm}
+                            onChange={(e) =>
+                              updateSelectedStamp({
+                                xMm: Number(e.target.value),
+                              })
+                            }
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white disabled:opacity-50"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Posição Y (mm)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            disabled={selectedStamp.locked}
+                            value={selectedStamp.yMm}
+                            onChange={(e) =>
+                              updateSelectedStamp({
+                                yMm: Number(e.target.value),
+                              })
+                            }
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white disabled:opacity-50"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Rotação (°)
+                          </label>
+                          <input
+                            type="number"
+                            step="5"
+                            disabled={selectedStamp.locked}
+                            value={selectedStamp.rotationDeg}
+                            onChange={(e) =>
+                              updateSelectedStamp({
+                                rotationDeg: Number(e.target.value),
+                              })
+                            }
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white disabled:opacity-50"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Passadas Caneta
+                          </label>
+                          <select
+                            value={selectedStamp.passesCount || 1}
+                            onChange={(e) =>
+                              updateSelectedStamp({
+                                passesCount: Number(e.target.value),
+                              })
+                            }
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                          >
+                            <option value={1}>1x (Normal)</option>
+                            <option value={2}>2x (Tinta Forte)</option>
+                            <option value={3}>3x (Extra Forte)</option>
+                          </select>
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Rotação (°)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={selectedStamp.rotationDeg}
-                          onChange={(e) =>
+
+                      {/* Quick Action Buttons: Mirror X, Mirror Y, Rotate 90°, Duplicate, Lock */}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-950/80 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedStamp({
+                                mirrorX: !selectedStamp.mirrorX,
+                              })
+                            }
+                            className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition ${
+                              selectedStamp.mirrorX
+                                ? 'bg-sky-500/20 border-sky-500 text-sky-300'
+                                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                            title="Espelhar Horizontalmente (Mirror X)"
+                          >
+                            <FlipHorizontal className="w-3 h-3" />
+                            Espelhar X
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedStamp({
+                                mirrorY: !selectedStamp.mirrorY,
+                              })
+                            }
+                            className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition ${
+                              selectedStamp.mirrorY
+                                ? 'bg-sky-500/20 border-sky-500 text-sky-300'
+                                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                            title="Espelhar Verticalmente (Mirror Y)"
+                          >
+                            <FlipVertical className="w-3 h-3" />
+                            Espelhar Y
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedStamp({
+                                rotationDeg:
+                                  ((selectedStamp.rotationDeg || 0) + 90) % 360,
+                              })
+                            }
+                            className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-slate-300"
+                            title="Girar +90 graus"
+                          >
+                            Girar 90°
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleDuplicateSelectedPiece}
+                            className="flex items-center gap-1 px-2 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-[11px] text-indigo-300 font-semibold"
+                            title="Clonar / Duplicar esta peça na mesa"
+                          >
+                            <Copy className="w-3 h-3" />
+                            Duplicar Peça
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
                             updateSelectedStamp({
-                              rotationDeg: Number(e.target.value),
+                              locked: !selectedStamp.locked,
                             })
                           }
-                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
-                        />
+                          className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border transition ${
+                            selectedStamp.locked
+                              ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-400'
+                          }`}
+                          title="Travar posição da peça na mesa para evitar movimento acidental"
+                        >
+                          {selectedStamp.locked ? (
+                            <>
+                              <Lock className="w-3 h-3" />
+                              Travada
+                            </>
+                          ) : (
+                            <>
+                              <Unlock className="w-3 h-3" />
+                              Livre
+                            </>
+                          )}
+                        </button>
                       </div>
                     </div>
 
@@ -1453,9 +2339,11 @@ export function App() {
                       selectedStampId={selectedStamp.id}
                       config={config}
                       segments={livePreviewSegments}
-                      onMoveSelectedStamp={(newX, newY) =>
-                        updateSelectedStamp({ xMm: newX, yMm: newY })
-                      }
+                      onMoveSelectedStamp={(newX, newY) => {
+                        if (!selectedStamp.locked) {
+                          updateSelectedStamp({ xMm: newX, yMm: newY });
+                        }
+                      }}
                       onSelectStamp={(id) => setSelectedStampId(id)}
                     />
                   </>
@@ -1510,12 +2398,24 @@ export function App() {
 
                       <button
                         type="button"
-                        onClick={() => fileInputRef.current?.click()}
+                        onClick={() =>
+                          handleLoadBuiltinSilhouette('airplane_jet', false)
+                        }
                         className="flex items-center gap-1 px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold"
-                        title="Importar uma Imagem (PNG/JPG) ou SVG como peça de plotagem"
+                        title="Adicionar Silhueta (Avião / Imagem / SVG) como peça de plotagem"
                       >
-                        <Upload className="w-3 h-3" />
-                        + Imagem/SVG
+                        <Plane className="w-3 h-3" />
+                        + Silhueta/Img
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleAddHandwritingPiece}
+                        className="flex items-center gap-1 px-2 py-1 rounded bg-pink-600/20 hover:bg-pink-600/30 text-pink-300 border border-pink-500/30 text-[11px] font-semibold"
+                        title="Adicionar Escrita Humana ou Caligrafia Cursiva ('hello' Apple) com acentos e ç"
+                      >
+                        <PenTool className="w-3 h-3" />
+                        + Escrita Humana
                       </button>
 
                       <button
@@ -1539,7 +2439,10 @@ export function App() {
                           : k === 'image'
                             ? st.label ||
                               `Imagem (${st.imageConfig?.fileName || ''})`
-                            : `${st.dezenaDia}${st.unidadeDia} ${st.mes} ${st.ano}`;
+                            : k === 'handwriting'
+                              ? st.label ||
+                                `Escrita: ${(st.handwritingConfig?.text || 'hello').slice(0, 16)}`
+                              : `${st.dezenaDia}${st.unidadeDia} ${st.mes} ${st.ano}`;
                       return (
                         <div
                           key={st.id}
@@ -1572,14 +2475,18 @@ export function App() {
                                   ? 'bg-amber-500/20 text-amber-300'
                                   : k === 'image'
                                     ? 'bg-emerald-500/20 text-emerald-300'
-                                    : 'bg-indigo-500/20 text-indigo-300'
+                                    : k === 'handwriting'
+                                      ? 'bg-pink-500/20 text-pink-300'
+                                      : 'bg-indigo-500/20 text-indigo-300'
                               }`}
                             >
                               {k === 'mandala'
                                 ? 'Mandala'
                                 : k === 'image'
-                                  ? 'Imagem'
-                                  : 'Carimbo'}
+                                  ? 'Silhueta/Img'
+                                  : k === 'handwriting'
+                                    ? 'Escrita'
+                                    : 'Carimbo'}
                             </span>
                             <span className="font-mono font-semibold truncate max-w-[160px]">
                               #{idx + 1} • {itemTitle}
@@ -2385,6 +3292,76 @@ export function App() {
                       }
                       className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
                     />
+                  </div>
+                </div>
+
+                {/* Pen Tip Diameter, Ink Color & Snap-to-Grid Controls */}
+                <div className="grid grid-cols-3 gap-2.5 pt-1 border-t border-slate-800/70">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Ponta da Caneta (mm)
+                    </label>
+                    <select
+                      value={config.penTipDiameterMm ?? 0.25}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          penTipDiameterMm: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                    >
+                      <option value={0.15}>0.15 mm (Nanquim Fina)</option>
+                      <option value={0.25}>0.25 mm (Esferográfica)</option>
+                      <option value={0.4}>0.40 mm (Gel / Roller)</option>
+                      <option value={0.7}>0.70 mm (Marcador)</option>
+                      <option value={1.0}>1.00 mm (Pincel)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Cor da Tinta no Simulador
+                    </label>
+                    <select
+                      value={config.penInkColorHex || '#38bdf8'}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          penInkColorHex: e.target.value,
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                    >
+                      <option value="#38bdf8">Azul Ciano (Padrão)</option>
+                      <option value="#3b82f6">Azul Caneta BIC</option>
+                      <option value="#f43f5e">Vermelho Professora</option>
+                      <option value="#10b981">Verde Esmeralda</option>
+                      <option value="#a855f7">Roxo Violeta</option>
+                      <option value="#f59e0b">Dourado / Âmbar</option>
+                      <option value="#f8fafc">Preto / Branco Puro</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Imã da Grade (Snap)
+                    </label>
+                    <select
+                      value={config.snapToGridMm ?? 0.5}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          snapToGridMm: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white"
+                    >
+                      <option value={0.1}>0.1 mm (Livre)</option>
+                      <option value={0.5}>0.5 mm (Suave)</option>
+                      <option value={1.0}>1.0 mm (Milímetro)</option>
+                      <option value={5.0}>5.0 mm (Grade 5mm)</option>
+                    </select>
                   </div>
                 </div>
               </section>

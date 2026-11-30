@@ -14,6 +14,10 @@ import {
   Square,
   Info,
   RefreshCw,
+  Globe,
+  ExternalLink,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { GCodeResult } from '../types';
 import {
@@ -41,8 +45,11 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
   customFileName,
   onChangeCustomFileName,
 }) => {
-  const [mode, setMode] = useState<'bambu_lan' | 'bambu_3mf' | 'web_serial'>('bambu_lan');
+  const [mode, setMode] = useState<'bambu_lan' | 'bambu_3mf' | 'web_serial'>(
+    'bambu_lan'
+  );
   const [payloadType, setPayloadType] = useState<'plot' | 'dry_run'>('plot');
+  const [copiedCmd, setCopiedCmd] = useState(false);
 
   // Saved Bambu Lab A1 credentials in localStorage
   const [bambuConfig, setBambuConfig] = useState<BambuLanConfig>(() => {
@@ -91,7 +98,10 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
   // Web Serial state (for Marlin / Klipper / GRBL USB direct streaming)
   const [baudRate, setBaudRate] = useState<number>(115200);
   const [serialConnected, setSerialConnected] = useState<boolean>(false);
-  const [serialProgress, setSerialProgress] = useState<{ sent: number; total: number }>({
+  const [serialProgress, setSerialProgress] = useState<{
+    sent: number;
+    total: number;
+  }>({
     sent: 0,
     total: 0,
   });
@@ -101,7 +111,8 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
 
   if (!isOpen) return null;
 
-  const activeGcode = payloadType === 'plot' ? result.gcode : result.dryRunGcode;
+  const activeGcode =
+    payloadType === 'plot' ? result.gcode : result.dryRunGcode;
   const activeFilenameBase =
     payloadType === 'plot' ? fileSlug : `dry_run_${fileSlug}`;
 
@@ -122,21 +133,15 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
     if (!bambuConfig.ip || !bambuConfig.accessCode) {
       setStatus({
         state: 'error',
-        message: 'Preencha o IP da Bambu Lab A1 e o Código de Acesso (Access Code) da LAN.',
-      });
-      return;
-    }
-    if (bambuConfig.autoStartPrint && !bambuConfig.serial) {
-      setStatus({
-        state: 'error',
-        message: 'Para iniciar a plotagem automaticamente via MQTT, informe o Número de Série (SN) da Bambu Lab A1.',
+        message:
+          'Preencha o IP da Bambu Lab A1 e o Código de Acesso (Access Code) da LAN.',
       });
       return;
     }
 
     setStatus({
       state: 'sending',
-      message: `Empacotando ${activeFilenameBase}.gcode.3mf e enviando via FTPS (porta 990) para ${bambuConfig.ip}...`,
+      message: `Empacotando ${activeFilenameBase}.gcode.3mf (com hash MD5) e enviando via FTPS 990 + MQTT 8883 para ${bambuConfig.ip}...`,
     });
 
     try {
@@ -147,6 +152,9 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
         activeFilenameBase,
         result.stats.estimatedTimeSec
       );
+      if (resp.detectedSerial && resp.detectedSerial !== bambuConfig.serial) {
+        updateBambuConfig({ serial: resp.detectedSerial });
+      }
       if (resp.ok) {
         setStatus({
           state: 'success',
@@ -168,11 +176,12 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
     }
   };
 
-  // 2. Download packaged .gcode.3mf for Bambu Studio / Bambu Lab A1 SD Card
-  const handleDownload3mf = async () => {
+  // 2. Download packaged .gcode.3mf for Bambu Studio / Bambu Lab A1 SD Card (100% Web Standalone on GitHub Pages)
+  const handleDownload3mf = async (launchBambuStudioProtocol = false) => {
     setStatus({
       state: 'sending',
-      message: 'Gerando pacote .gcode.3mf nativo da Bambu Lab A1 (com MD5 e miniatura)...',
+      message:
+        'Gerando pacote .gcode.3mf nativo da Bambu Lab A1 (100% Web no navegador com MD5 e miniatura)...',
     });
     try {
       const blob = await buildBambuGcode3mf(
@@ -188,13 +197,21 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+      if (launchBambuStudioProtocol) {
+        try {
+          window.location.href = 'bambustudio://open';
+        } catch {
+          // ignore if protocol not registered
+        }
+      }
 
       setStatus({
         state: 'success',
-        message: `Arquivo ${activeFilenameBase}.gcode.3mf baixado com sucesso!`,
+        message: `Pacote ${activeFilenameBase}.gcode.3mf gerado 100% na Web com sucesso!`,
         details:
-          'Você pode abrir ou arrastar direto no Bambu Studio (aba Dispositivo -> Enviar) ou copiar para o microSD da sua Bambu Lab A1.',
+          'Este arquivo funciona de forma independente em qualquer computador, celular ou tablet pelo GitHub Pages: basta dar duplo clique para abrir no Bambu Studio (que envia via Bambu Cloud de qualquer lugar) ou salvar direto no cartão microSD da Bambu Lab A1.',
       });
     } catch (err: any) {
       setStatus({
@@ -204,7 +221,7 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
     }
   };
 
-  // 3. Web Serial USB Direct Streaming (Chrome / Edge Web Serial API)
+  // 3. Web Serial USB Direct Streaming
   const pushSerialLog = (line: string) => {
     setSerialLogs((prev) => [...prev.slice(-80), line]);
   };
@@ -214,7 +231,8 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
     if (!nav.serial) {
       setStatus({
         state: 'error',
-        message: 'Web Serial API não suportada neste navegador. Use Google Chrome ou Microsoft Edge.',
+        message:
+          'Web Serial API não suportada neste navegador. Use Google Chrome ou Microsoft Edge.',
       });
       return;
     }
@@ -304,7 +322,6 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
         if (i % 25 === 0 || i === rawLines.length - 1) {
           pushSerialLog(`> ${cmd}`);
         }
-        // Wait for controller 'ok' with a 1500ms safety timeout fallback
         await Promise.race([
           waitForOk(),
           new Promise((r) => setTimeout(r, 40)),
@@ -329,6 +346,8 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
     }
   };
 
+  const curlFtpCommand = `curl.exe --ftp-ssl --insecure --user "bblp:${bambuConfig.accessCode}" -T "${activeFilenameBase}.gcode.3mf" "ftps://${bambuConfig.ip}:990/${activeFilenameBase}.gcode.3mf"`;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
       <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
@@ -340,10 +359,10 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-white">
-                Enviar Direto para a Impressora (Bambu Lab A1 / Plotter)
+                Enviar para a Bambu Lab A1 (G-Code Atualizado Automaticamente!)
               </h2>
               <p className="text-xs text-slate-400">
-                Envio direto via Wi-Fi LAN (FTPS + MQTT), pacote nativo <code>.gcode.3mf</code> ou streaming USB Web Serial
+                Envio direto via Wi-Fi LAN (FTPS + Auto-Start MQTT MD5) ou Modo Web 100% Independente no GitHub Pages
               </p>
             </div>
           </div>
@@ -380,7 +399,7 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                     : 'bg-slate-950 text-slate-400 border-slate-800'
                 }`}
               >
-                Dry Run / Enquadramento (Caneta Alta Z=5mm)
+                Dry Run / Enquadramento (Caneta Alta)
               </button>
             </div>
           </div>
@@ -418,7 +437,7 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
             }`}
           >
             <Wifi className="w-3.5 h-3.5" />
-            1. Bambu A1 Wi-Fi LAN
+            1. Wi-Fi LAN Direto
           </button>
 
           <button
@@ -432,8 +451,8 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                 : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
             }`}
           >
-            <Package className="w-3.5 h-3.5" />
-            2. Pacote .gcode.3mf (A1)
+            <Globe className="w-3.5 h-3.5" />
+            2. Modo Web 100% Online (GitHub)
           </button>
 
           <button
@@ -460,7 +479,7 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold flex items-center gap-1.5 text-sky-300">
                     <Info className="w-4 h-4 shrink-0" />
-                    Envio Direto sem Fio para a Bambu Lab A1 (FTPS 990 + MQTT 8883)
+                    Envio Wi-Fi FTPS (990) + Auto-Start MQTT (8883 com MD5 + Auto-SN)
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -469,8 +488,8 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                         bridgeStatus.checking
                           ? 'bg-slate-800 text-slate-300 border-slate-700'
                           : bridgeStatus.online
-                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                          : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                       }`}
                     >
                       <span
@@ -478,15 +497,15 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                           bridgeStatus.checking
                             ? 'bg-slate-400 animate-pulse'
                             : bridgeStatus.online
-                            ? 'bg-emerald-400'
-                            : 'bg-amber-400'
+                              ? 'bg-emerald-400'
+                              : 'bg-amber-400'
                         }`}
                       />
                       {bridgeStatus.checking
-                        ? 'Verificando Ponte Local...'
+                        ? 'Verificando Ponte...'
                         : bridgeStatus.online
-                        ? 'Ponte Local Wi-Fi: CONECTADA (127.0.0.1:5173)'
-                        : 'Ponte Local Wi-Fi: Offline'}
+                          ? 'Ponte Local: CONECTADA'
+                          : 'Modo Web Standalone'}
                     </span>
                     <button
                       type="button"
@@ -499,8 +518,9 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                   </div>
                 </div>
                 <p className="text-slate-300 leading-relaxed">
-                  Seus dados (<strong>IP</strong>, <strong>Access Code</strong> e{' '}
-                  <strong>Número de Série SN</strong>) ficam <strong>salvos automaticamente</strong> neste navegador. Mesmo acessando pelo link do <strong>GitHub Pages</strong>, o site se conecta automaticamente à Ponte Local (<code>http://127.0.0.1:5173</code>) sem erro 405!
+                  <strong>Por que antes salvava no SD e não iniciava sozinho?</strong>{' '}
+                  Corrigimos o pacote MQTT para enviar o hash <strong>MD5 real</strong> do arquivo e detectar o <strong>Número de Série (SN) automaticamente</strong>!{' '}
+                  <em>Nota do firmware Bambu Lab A1:</em> para a impressora aceitar o comando de Play remoto pelo Wi-Fi local, verifique no menu da tela da A1 (<strong>Configurações → WLAN → Modo Somente LAN / LAN Only Mode</strong>). Se ela estiver no Modo Nuvem padrão, ela recebe o arquivo no Cartão SD normalmente, mas exige que você toque em Imprimir na tela ou envie pelo Bambu Studio.
                 </p>
               </div>
 
@@ -520,26 +540,30 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Access Code LAN (8 caracteres)
+                    Access Code LAN (8 dígitos)
                   </label>
                   <input
                     type="text"
                     placeholder="12345678"
                     value={bambuConfig.accessCode}
-                    onChange={(e) => updateBambuConfig({ accessCode: e.target.value })}
+                    onChange={(e) =>
+                      updateBambuConfig({ accessCode: e.target.value })
+                    }
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white"
                   />
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Número de Série (SN da A1)
+                    Número de Série (Auto-Detectado)
                   </label>
                   <input
                     type="text"
                     placeholder="03919A3A..."
                     value={bambuConfig.serial}
-                    onChange={(e) => updateBambuConfig({ serial: e.target.value })}
+                    onChange={(e) =>
+                      updateBambuConfig({ serial: e.target.value })
+                    }
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white"
                   />
                 </div>
@@ -556,10 +580,10 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                 />
                 <div>
                   <span className="font-semibold block">
-                    Iniciar plotagem automaticamente após enviar (MQTT comando <code>project_file</code>)
+                    Iniciar plotagem automaticamente após enviar (MQTT <code>project_file</code> com MD5 verificado)
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Desativa nivelamento de cama, calibração de fluxo e timelapse para proteger a ponta da caneta. Se desmarcado, apenas salva o arquivo no cartão SD da A1 via Wi-Fi.
+                    Envia o pacote <code>.gcode.3mf</code> via FTPS 990 e dispara o início imediato com nivelamento e calibração de bico desativados para proteger a caneta.
                   </span>
                 </div>
               </label>
@@ -579,12 +603,11 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                 </button>
 
                 <button
-                  onClick={handleDownload3mf}
+                  onClick={() => handleDownload3mf(false)}
                   className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-bold transition"
-                  title="Funciona 100% online sem precisar da ponte local: baixa o .gcode.3mf pronto para abrir no Bambu Studio ou microSD"
                 >
                   <Download className="w-4 h-4" />
-                  Baixar .gcode.3mf (Bambu Studio / SD)
+                  Modo Web Direto (.gcode.3mf)
                 </button>
               </div>
             </div>
@@ -592,34 +615,70 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
 
           {mode === 'bambu_3mf' && (
             <div className="space-y-4">
-              <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-3.5 text-xs text-emerald-200 space-y-1.5">
+              <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-3.5 text-xs text-emerald-200 space-y-2">
                 <div className="font-bold flex items-center gap-1.5 text-emerald-300">
-                  <Package className="w-4 h-4 shrink-0" />
-                  Container Nativo Bambu Lab (<code>.gcode.3mf</code>) — Funciona Online no GitHub Pages!
+                  <Globe className="w-4 h-4 shrink-0" />
+                  Modo Web 100% Independente no GitHub Pages (Funciona em Qualquer PC / Celular!)
                 </div>
                 <p className="text-slate-300 leading-relaxed">
-                  A Bambu Lab A1 utiliza pacotes <code>.gcode.3mf</code> contendo{' '}
-                  <code>Metadata/plate_1.gcode</code>, hash <code>MD5</code>,{' '}
-                  <code>slice_info.config</code> (ID <code>N2S</code> da A1) e a miniatura{' '}
-                  <code>plate_1.png</code> para exibir na tela touch da impressora.
+                  O site no <strong>GitHub Pages</strong> empacota todo o container oficial{' '}
+                  <code>.gcode.3mf</code> (com <code>Metadata/plate_1.gcode</code>, hash{' '}
+                  <code>MD5</code>, <code>slice_info.config</code> da A1 e miniatura{' '}
+                  <code>plate_1.png</code>) <strong>100% dentro do navegador</strong>, sem depender de nenhum servidor local!
                 </p>
-                <ul className="list-disc list-inside text-slate-300 space-y-1 pt-1">
-                  <li>
-                    <strong>Pelo Bambu Studio:</strong> Baixe o <code>.gcode.3mf</code>, dê duplo clique para abrir no Bambu Studio e clique em <strong>Enviar / Imprimir</strong>.
-                  </li>
-                  <li>
-                    <strong>Pelo Cartão microSD ou FTP:</strong> Copie o <code>.gcode.3mf</code> para o microSD da A1 e inicie pelo menu da tela touch com prévia visual!
-                  </li>
-                </ul>
               </div>
 
-              <button
-                onClick={handleDownload3mf}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg transition"
-              >
-                <Download className="w-4 h-4" />
-                Baixar {activeFilenameBase}.gcode.3mf (Nativo Bambu Lab A1)
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  onClick={() => handleDownload3mf(false)}
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg transition"
+                >
+                  <Download className="w-4 h-4" />
+                  Baixar {activeFilenameBase}.gcode.3mf
+                </button>
+
+                <button
+                  onClick={() => handleDownload3mf(true)}
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-lg transition"
+                  title="Baixa o pacote .gcode.3mf e aciona o Bambu Studio instalado para enviar via Bambu Cloud"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Baixar + Abrir Bambu Studio
+                </button>
+              </div>
+
+              {/* One-liner native curl FTPS command for any OS without needing npm run dev */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-slate-300">
+                    Envio Direto via Terminal Nativo (Windows / Mac / Linux sem precisar do Node):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(curlFtpCommand);
+                      setCopiedCmd(true);
+                      setTimeout(() => setCopiedCmd(false), 2000);
+                    }}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-300 border border-slate-700"
+                  >
+                    {copiedCmd ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        Copiar Comando FTPS
+                      </>
+                    )}
+                  </button>
+                </div>
+                <code className="block text-[10px] font-mono text-slate-400 bg-slate-900 p-2 rounded border border-slate-800 break-all">
+                  {curlFtpCommand}
+                </code>
+              </div>
             </div>
           )}
 
@@ -628,10 +687,10 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
               <div className="bg-purple-950/30 border border-purple-500/30 rounded-xl p-3.5 text-xs text-purple-200 space-y-1">
                 <div className="font-bold flex items-center gap-1.5 text-purple-300">
                   <Terminal className="w-4 h-4 shrink-0" />
-                  Transmissão USB Direta do Navegador (Web Serial API)
+                  Transmissão USB Direta do Navegador (100% Web no GitHub Pages)
                 </div>
                 <p className="text-slate-300">
-                  Caso utilize uma plotter CNC/GRBL ou impressora via cabo USB no Google Chrome / Edge, você pode abrir a porta COM e transmitir o G-Code linha por linha diretamente do site no GitHub Pages.
+                  Conecta direto via cabo USB no Google Chrome / Edge usando a Web Serial API, sem instalar nada no computador.
                 </p>
               </div>
 
@@ -682,7 +741,10 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                     <span>Progresso USB:</span>
                     <span>
                       {serialProgress.sent} / {serialProgress.total} linhas (
-                      {Math.round((serialProgress.sent / serialProgress.total) * 100)}%)
+                      {Math.round(
+                        (serialProgress.sent / serialProgress.total) * 100
+                      )}
+                      %)
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
@@ -713,8 +775,8 @@ export const DirectSendModal: React.FC<DirectSendModalProps> = ({
                 status.state === 'success'
                   ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
                   : status.state === 'error'
-                  ? 'bg-red-950/40 border-red-500/40 text-red-200'
-                  : 'bg-sky-950/40 border-sky-500/40 text-sky-200'
+                    ? 'bg-red-950/40 border-red-500/40 text-red-200'
+                    : 'bg-sky-950/40 border-sky-500/40 text-sky-200'
               }`}
             >
               {status.state === 'success' ? (

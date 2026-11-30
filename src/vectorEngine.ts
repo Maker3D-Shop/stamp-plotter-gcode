@@ -8,12 +8,15 @@ import {
   makeSolidSpiralDotPolyline,
 } from './contourSpiralEngine';
 import { buildMandalaLocalPolylines } from './mandalaAndImageEngine';
+import { buildHandwritingLocalPolylines } from './handwritingEngine';
 import spec from '../data/stamp_geometry_spec.json';
 
 export interface LoadedFonts {
   vistoFont: Font;
   profFont: Font;
   dateFont: Font;
+  cursiveFont: Font;
+  handFont: Font;
 }
 
 let cachedFontsPromise: Promise<LoadedFonts> | null = null;
@@ -27,12 +30,14 @@ export async function loadLocalFonts(): Promise<LoadedFonts> {
         const buf = await res.arrayBuffer();
         return opentype.parse(buf);
       };
-      const [vistoFont, profFont, dateFont] = await Promise.all([
+      const [vistoFont, profFont, dateFont, cursiveFont, handFont] = await Promise.all([
         loadOne('fonts/DejaVuSans-Bold.ttf'),
         loadOne('fonts/NotoSans-SemiBold.ttf'),
         loadOne('fonts/LiberationSansNarrow-Bold.ttf'),
+        loadOne('fonts/Pacifico-Regular.ttf').catch(() => loadOne('fonts/NotoSans-SemiBold.ttf')),
+        loadOne('fonts/PatrickHand-Regular.ttf').catch(() => loadOne('fonts/NotoSans-SemiBold.ttf')),
       ]);
-      return { vistoFont, profFont, dateFont };
+      return { vistoFont, profFont, dateFont, cursiveFont, handFont };
     })();
   }
   return cachedFontsPromise;
@@ -677,7 +682,7 @@ export function optimizePolylinesNearestNeighbor(
 }
 
 /**
- * Returns the unscaled local width & height (in mm) for any item (stamp, mandala, or image).
+ * Returns the unscaled local width & height (in mm) for any item (stamp, mandala, image, or handwriting).
  */
 export function getItemLocalSizeMm(stamp: StampInstance): { w: number; h: number } {
   const kind = stamp.kind || 'stamp';
@@ -693,6 +698,12 @@ export function getItemLocalSizeMm(stamp: StampInstance): { w: number; h: number
       h: stamp.heightMm || 60,
     };
   }
+  if (kind === 'handwriting') {
+    return {
+      w: stamp.widthMm || 75,
+      h: stamp.heightMm || 28,
+    };
+  }
   return {
     w: spec.dimensoes_totais_1to1_mm.largura_arte, // 29.0
     h: spec.dimensoes_totais_1to1_mm.altura_total_arte, // 15.05
@@ -701,13 +712,15 @@ export function getItemLocalSizeMm(stamp: StampInstance): { w: number; h: number
 
 /**
  * Memoization cache for local geometry so moving items (xMm, yMm, rotationDeg)
- * NEVER recomputes text glyph contours, mandala rings, or image vectors!
+ * NEVER recomputes text glyph contours, mandala rings, handwriting, or image vectors!
  */
 const localGeometryCache = new Map<
   string,
   {
     polylines: Polyline[];
     glyphContours: Point2D[][][];
+    computedWidthMm?: number;
+    computedHeightMm?: number;
   }
 >();
 
@@ -724,7 +737,11 @@ function getLocalGeometryCacheKey(
   if (kind === 'image') {
     const ic = stamp.imageConfig;
     const polyLen = ic?.cachedLocalPolylines?.length || 0;
-    return `image|${stamp.id}|${size.w}|${size.h}|${ic?.fileName}|${ic?.traceMode}|${ic?.threshold}|${ic?.invert}|${ic?.lineSpacingMm}|${ic?.smoothing}|${polyLen}`;
+    return `image|${stamp.id}|${size.w}|${size.h}|${ic?.fileName}|${ic?.traceMode}|${ic?.threshold}|${ic?.edgeSensitivity}|${ic?.brightness}|${ic?.contrast}|${ic?.blurRadius}|${ic?.invert}|${ic?.lineSpacingMm}|${ic?.smoothing}|${polyLen}`;
+  }
+  if (kind === 'handwriting') {
+    const hc = stamp.handwritingConfig;
+    return `hand|${hc?.text}|${hc?.fontStyle}|${hc?.fillStyle}|${hc?.fontSizeMm}|${hc?.lineSpacingMult}|${hc?.letterSpacingMm}|${hc?.slantDeg}|${hc?.connectCursiveLetters}|${hc?.humanPerfectionPct}|${hc?.baselineWaveMm}|${hc?.sizeJitterPct}|${hc?.angleJitterDeg}|${hc?.tremorAmplitudeMm}|${hc?.tremorFrequency}|${hc?.randomSeed}|${hc?.notebookRuledLines}|${hc?.underlineFlourish}|${hc?.frameStyle}`;
   }
   return `stamp|${stamp.dezenaDia}|${stamp.unidadeDia}|${stamp.mes}|${stamp.ano}|${config.hatchMode}|${config.hatchSpacingMm}|${config.hatchAngleDeg}|${config.bezierToleranceMm}|${config.moleculePassMode}|${config.letterThinningMm ?? 0.09}`;
 }
@@ -736,6 +753,8 @@ export function getCachedItemLocalGeometry(
 ): {
   polylines: Polyline[];
   glyphContours: Point2D[][][];
+  computedWidthMm?: number;
+  computedHeightMm?: number;
 } {
   const key = getLocalGeometryCacheKey(stamp, config);
   const cached = localGeometryCache.get(key);
@@ -743,7 +762,12 @@ export function getCachedItemLocalGeometry(
 
   const kind = stamp.kind || 'stamp';
   const size = getItemLocalSizeMm(stamp);
-  let computed: { polylines: Polyline[]; glyphContours: Point2D[][][] };
+  let computed: {
+    polylines: Polyline[];
+    glyphContours: Point2D[][][];
+    computedWidthMm?: number;
+    computedHeightMm?: number;
+  };
 
   if (kind === 'mandala') {
     const mc = stamp.mandalaConfig || {
@@ -763,6 +787,42 @@ export function getCachedItemLocalGeometry(
       polylines: stamp.imageConfig?.cachedLocalPolylines || [],
       glyphContours: [],
     };
+  } else if (kind === 'handwriting') {
+    const hc = stamp.handwritingConfig || {
+      text: 'hello',
+      fontStyle: 'cursive_connected_hello',
+      fillStyle: 'single_stroke',
+      fontSizeMm: 11,
+      lineSpacingMult: 1.45,
+      letterSpacingMm: 0.0,
+      slantDeg: 4,
+      connectCursiveLetters: true,
+      humanPerfectionPct: 88,
+      baselineWaveMm: 0.35,
+      sizeJitterPct: 8,
+      angleJitterDeg: 4,
+      tremorAmplitudeMm: 0.09,
+      tremorFrequency: 1.8,
+      randomSeed: 42,
+      notebookRuledLines: false,
+      underlineFlourish: true,
+      frameStyle: 'none',
+    };
+    const hwRes = buildHandwritingLocalPolylines(
+      {
+        cursiveFont: fonts.cursiveFont,
+        handFont: fonts.handFont,
+        cleanFont: fonts.profFont,
+        boldFont: fonts.vistoFont,
+      },
+      hc
+    );
+    computed = {
+      polylines: hwRes.polylines,
+      glyphContours: [],
+      computedWidthMm: hwRes.computedWidthMm,
+      computedHeightMm: hwRes.computedHeightMm,
+    };
   } else {
     computed = buildSingleStampLocalGeometry(
       fonts,
@@ -776,7 +836,7 @@ export function getCachedItemLocalGeometry(
     );
   }
 
-  if (localGeometryCache.size > 80) {
+  if (localGeometryCache.size > 100) {
     const firstKey = localGeometryCache.keys().next().value;
     if (firstKey) localGeometryCache.delete(firstKey);
   }
@@ -786,24 +846,27 @@ export function getCachedItemLocalGeometry(
 
 /**
  * Transforms local item point (0..totalW mm, 0..totalH mm, top-left origin, Y down)
- * into 2D plotter coordinates (bottom-left origin, Y up), applying scale, rotation, item origin, and pen offset.
+ * into 2D plotter coordinates (bottom-left origin, Y up), applying mirrorX/mirrorY, scale, rotation, item origin, and pen offset.
  */
 export function localToPlotterPoint(
   ptLocal: Point2D,
   stamp: StampInstance,
-  config: PlotterConfig
+  config: PlotterConfig,
+  overrideLocalSize?: { w: number; h: number }
 ): Point2D {
-  const { w: totalW, h: totalH } = getItemLocalSizeMm(stamp);
+  const { w: totalW, h: totalH } = overrideLocalSize || getItemLocalSizeMm(stamp);
   const scale = config.globalScalePct / 100;
 
+  const lx = stamp.mirrorX ? totalW - ptLocal.x : ptLocal.x;
+  const ly = stamp.mirrorY ? totalH - ptLocal.y : ptLocal.y;
+
   // Convert local Y-down to local Y-up first:
-  // x_plotter_local = x_local, y_plotter_local = altura_total_mm - y_local
-  let xRel = ptLocal.x * scale;
-  let yRel = (totalH - ptLocal.y) * scale;
+  let xRel = lx * scale;
+  let yRel = (totalH - ly) * scale;
 
   if (Math.abs(stamp.rotationDeg) > 1e-4) {
-    const cx = (totalW * scale) * 0.5;
-    const cy = (totalH * scale) * 0.5;
+    const cx = totalW * scale * 0.5;
+    const cy = totalH * scale * 0.5;
     const rad = (stamp.rotationDeg * Math.PI) / 180;
     const cosR = Math.cos(rad);
     const sinR = Math.sin(rad);
@@ -838,29 +901,46 @@ export function buildFastPreviewSegments(
 
   for (const stamp of activeStamps) {
     const localGeom = getCachedItemLocalGeometry(fonts, stamp, config);
-    for (const poly of localGeom.polylines) {
-      if (poly.points.length < 2) continue;
-      const startPt = localToPlotterPoint(poly.points[0], stamp, config);
-      segments.push({
-        type: 'G0',
-        from: currPt,
-        to: startPt,
-        lengthMm: dist(currPt, startPt),
-        strokeIndex,
-      });
-      currPt = startPt;
-      for (let i = 1; i < poly.points.length; i++) {
-        const nextPt = localToPlotterPoint(poly.points[i], stamp, config);
+    const overrideSize =
+      localGeom.computedWidthMm && localGeom.computedHeightMm
+        ? { w: localGeom.computedWidthMm, h: localGeom.computedHeightMm }
+        : undefined;
+    const passes = Math.max(1, Math.min(3, stamp.passesCount || 1));
+    for (let pass = 0; pass < passes; pass++) {
+      for (const poly of localGeom.polylines) {
+        if (poly.points.length < 2) continue;
+        const startPt = localToPlotterPoint(
+          poly.points[0],
+          stamp,
+          config,
+          overrideSize
+        );
         segments.push({
-          type: 'G1',
+          type: 'G0',
           from: currPt,
-          to: nextPt,
-          lengthMm: dist(currPt, nextPt),
+          to: startPt,
+          lengthMm: dist(currPt, startPt),
           strokeIndex,
         });
-        currPt = nextPt;
+        currPt = startPt;
+        for (let i = 1; i < poly.points.length; i++) {
+          const nextPt = localToPlotterPoint(
+            poly.points[i],
+            stamp,
+            config,
+            overrideSize
+          );
+          segments.push({
+            type: 'G1',
+            from: currPt,
+            to: nextPt,
+            lengthMm: dist(currPt, nextPt),
+            strokeIndex,
+          });
+          currPt = nextPt;
+        }
+        strokeIndex++;
       }
-      strokeIndex++;
     }
   }
 
@@ -868,7 +948,7 @@ export function buildFastPreviewSegments(
 }
 
 /**
- * Generates complete G-Code, Dry-Run G-Code, SVG 1:1, and animation segments for all enabled stamps/mandalas/images on the sheet.
+ * Generates complete G-Code, Dry-Run G-Code, SVG 1:1, and animation segments for all enabled stamps/mandalas/images/handwriting on the sheet.
  */
 export function generateCompletePlotterOutput(
   fonts: LoadedFonts,
@@ -883,10 +963,16 @@ export function generateCompletePlotterOutput(
 
   for (const stamp of activeStamps) {
     const localGeom = getCachedItemLocalGeometry(fonts, stamp, config);
+    const overrideSize =
+      localGeom.computedWidthMm && localGeom.computedHeightMm
+        ? { w: localGeom.computedWidthMm, h: localGeom.computedHeightMm }
+        : undefined;
 
     const mappedPolylines: Polyline[] = localGeom.polylines.map((poly) => ({
       ...poly,
-      points: poly.points.map((pt) => localToPlotterPoint(pt, stamp, config)),
+      points: poly.points.map((pt) =>
+        localToPlotterPoint(pt, stamp, config, overrideSize)
+      ),
     }));
 
     const startOrigin = {
@@ -895,14 +981,21 @@ export function generateCompletePlotterOutput(
     };
 
     const kind = stamp.kind || 'stamp';
-    // In continuous concentric contour mode on stamps, polylines are already ordered letter-by-letter continuously!
+    // In continuous concentric contour mode on stamps or connected cursive handwriting, keep exact writing order!
     const shouldOptimize =
       config.optimizeNearestNeighbor &&
+      kind !== 'handwriting' &&
       (kind !== 'stamp' || config.hatchMode !== 'contorno_concentrico_continuo');
 
-    const finalPolys = shouldOptimize
+    const singlePassPolys = shouldOptimize
       ? optimizePolylinesNearestNeighbor(mappedPolylines, startOrigin)
       : mappedPolylines;
+
+    const passes = Math.max(1, Math.min(3, stamp.passesCount || 1));
+    const finalPolys: Polyline[] = [];
+    for (let pass = 0; pass < passes; pass++) {
+      finalPolys.push(...singlePassPolys);
+    }
 
     allPlotterPolylines.push(...finalPolys);
 

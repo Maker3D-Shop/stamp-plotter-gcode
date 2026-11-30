@@ -11,14 +11,16 @@ export interface Polyline {
   group?: string;
 }
 
-export type StampItemKind = 'stamp' | 'mandala' | 'image';
+export type StampItemKind = 'stamp' | 'mandala' | 'image' | 'handwriting';
 
 export type MandalaPresetId =
   | 'sacred_lotus'
   | 'geometric_star'
   | 'sunburst_filigree'
   | 'celtic_rose'
-  | 'aztec_sun';
+  | 'aztec_sun'
+  | 'spirograph_flower'
+  | 'labyrinth_zen';
 
 export interface MandalaConfig {
   preset: MandalaPresetId;
@@ -27,13 +29,27 @@ export interface MandalaConfig {
   detailLevel: number;
   innerStar: boolean;
   outerDots: boolean;
+  innerSpiralFill?: boolean;
 }
 
 export type ImageTraceMode =
+  | 'silhouette_only'
+  | 'smart_edges'
+  | 'multi_tone'
   | 'contours'
   | 'contours_and_fill'
+  | 'cross_hatch'
   | 'halftone_hatch'
   | 'spiral_engraving';
+
+export type ImagePresetSilhouetteId =
+  | 'none'
+  | 'airplane_jet'
+  | 'butterfly'
+  | 'heart_ribbon'
+  | 'crown_royal'
+  | 'star_compass'
+  | 'chemistry_flask';
 
 export interface ImageItemConfig {
   dataUrl: string;
@@ -42,10 +58,51 @@ export interface ImageItemConfig {
   rawSvgText?: string;
   traceMode: ImageTraceMode;
   threshold: number;
+  edgeSensitivity?: number;
+  brightness?: number;
+  contrast?: number;
+  blurRadius?: number;
+  minAreaFilter?: number;
   invert: boolean;
   lineSpacingMm: number;
   smoothing: number;
+  previewMode?: 'color_plus_vectors' | 'vectors_only' | 'split_compare';
+  presetShapeId?: ImagePresetSilhouetteId;
   cachedLocalPolylines?: Polyline[];
+}
+
+export type HandwritingFontStyle =
+  | 'cursive_connected_hello'
+  | 'human_casual_hand'
+  | 'school_script'
+  | 'architect_clean'
+  | 'calligraphy_bold';
+
+export type HandwritingFillStyle =
+  | 'single_stroke'
+  | 'double_contour'
+  | 'concentric_ink'
+  | 'diagonal_shade';
+
+export interface HandwritingConfig {
+  text: string;
+  fontStyle: HandwritingFontStyle;
+  fillStyle: HandwritingFillStyle;
+  fontSizeMm: number;
+  lineSpacingMult: number;
+  letterSpacingMm: number;
+  slantDeg: number;
+  connectCursiveLetters: boolean;
+  humanPerfectionPct: number;
+  baselineWaveMm: number;
+  sizeJitterPct: number;
+  angleJitterDeg: number;
+  tremorAmplitudeMm: number;
+  tremorFrequency: number;
+  randomSeed: number;
+  notebookRuledLines: boolean;
+  underlineFlourish: boolean;
+  frameStyle: 'none' | 'rounded_box' | 'double_badge' | 'ornate_corners';
 }
 
 export interface StampInstance {
@@ -57,6 +114,11 @@ export interface StampInstance {
   widthMm?: number;
   heightMm?: number;
   keepAspectRatio?: boolean;
+  mirrorX?: boolean;
+  mirrorY?: boolean;
+  locked?: boolean;
+  zOffsetItemMm?: number;
+  passesCount?: number;
   rotationDeg: number;
   dezenaDia: string;
   unidadeDia: string;
@@ -67,6 +129,7 @@ export interface StampInstance {
   capitulo?: string | null;
   mandalaConfig?: MandalaConfig;
   imageConfig?: ImageItemConfig;
+  handwritingConfig?: HandwritingConfig;
 }
 
 export type HatchMode =
@@ -113,6 +176,9 @@ export interface PlotterConfig {
   stampEffectEnabled: boolean;
   stampZVariationMm: number;
   autoGenerateGcode?: boolean;
+  snapToGridMm?: number;
+  penTipDiameterMm?: number;
+  penInkColorHex?: string;
 }
 
 export interface GCodeSegment {
