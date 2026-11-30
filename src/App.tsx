@@ -2008,10 +2008,10 @@ export function App() {
                               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
                             >
                               <option value="cursive_connected_hello">
-                                ★ Cursiva Conectada ("hello" da Apple / Letra Emendada)
+                                ★ Cursiva Escolar Traço Único Contínuo (Sem tirar a caneta — Igual Caderno!)
                               </option>
                               <option value="school_script">
-                                ★ Caderno de Caligrafia Escolar Inclinada
+                                ★ Caligrafia Escolar Inclinada Traço Único (Palavra Contínua)
                               </option>
                               <option value="human_casual_hand">
                                 ★ Manuscrita Humana Natural (Letra de Mão)

@@ -9,6 +9,10 @@ import {
   applyGlyphThinning,
   generateContinuousContourSpiralForGlyph,
 } from './contourSpiralEngine';
+import {
+  resolveSingleLineGlyph,
+  sampleSmoothSpline,
+} from './singleLineCursiveFont';
 import { commandsToContours, generateScanlineHatch } from './vectorEngine';
 
 export interface HandwritingFonts {
@@ -209,24 +213,7 @@ export function buildHandwritingLocalPolylines(
   const rawText = (cfg.text || 'hello').replace(/\r\n/g, '\n');
   const lines = rawText.split('\n');
   const rng = makeRng(cfg.randomSeed || 101);
-
-  // Choose font according to style
-  let font = fonts.cursiveFont;
-  if (cfg.fontStyle === 'human_casual_hand') {
-    font = fonts.handFont;
-  } else if (cfg.fontStyle === 'school_script') {
-    font = fonts.cursiveFont;
-  } else if (cfg.fontStyle === 'architect_clean') {
-    font = fonts.cleanFont;
-  } else if (cfg.fontStyle === 'calligraphy_bold') {
-    font = fonts.boldFont;
-  }
-
   const fontSizeMm = Math.max(2.5, Math.min(85, cfg.fontSizeMm || 10));
-  const refCap = font.tables.os2?.sCapHeight || font.ascender || 1400;
-  const unitScale = fontSizeMm / Math.max(100, refCap);
-  const tolUnits = Math.max(1.5, 0.035 / unitScale);
-
   const imperfection = Math.max(
     0,
     Math.min(1, (100 - (cfg.humanPerfectionPct ?? 88)) / 100)
@@ -235,19 +222,237 @@ export function buildHandwritingLocalPolylines(
     ((cfg.slantDeg + (cfg.fontStyle === 'school_script' ? 9 : 0)) * Math.PI) /
     180;
   const tanSlant = Math.tan(slantRad);
+  const lineGapMm = fontSizeMm * Math.max(1.0, cfg.lineSpacingMult || 1.45);
+  const padX = 3.5;
+  const padY = 4.0;
+
+  // =========================================================================
+  // TRUE SINGLE-LINE CONTINUOUS CURSIVE ENGINE (NO PEN LIFT PER WORD!)
+  // Active when fontStyle === 'school_script' or 'cursive_connected_hello' with single_stroke
+  // =========================================================================
+  if (
+    cfg.fontStyle === 'school_script' ||
+    (cfg.fontStyle === 'cursive_connected_hello' &&
+      cfg.fillStyle === 'single_stroke')
+  ) {
+    const singlePolys: Polyline[] = [];
+    let gMaxX = 20;
+    let gMaxY = 12;
+    let charCount = 0;
+
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+      const lineText = lines[lineIdx];
+      const baselineYMm = padY + fontSizeMm + lineIdx * lineGapMm;
+
+      if (!lineText.trim()) {
+        gMaxY = Math.max(gMaxY, baselineYMm + fontSizeMm * 0.4);
+        continue;
+      }
+
+      let cursorX = padX;
+      let activeWordStroke: Point2D[] = [];
+      let prevConnectedRight = false;
+      const pendingMarks: Polyline[] = [];
+
+      const flushWord = () => {
+        if (activeWordStroke.length >= 2) {
+          singlePolys.push({
+            points: activeWordStroke,
+            closed: false,
+            kind: 'contour',
+          });
+        }
+        activeWordStroke = [];
+        prevConnectedRight = false;
+        // Draw dots on i/j, cross on t, accents and cedilla right after finishing the continuous word!
+        if (pendingMarks.length > 0) {
+          singlePolys.push(...pendingMarks);
+          pendingMarks.length = 0;
+        }
+      };
+
+      for (let i = 0; i < lineText.length; i++) {
+        const ch = lineText[i];
+        charCount++;
+
+        if (ch === ' ') {
+          flushWord();
+          cursorX +=
+            fontSizeMm * 0.45 * (1 + (rng() - 0.5) * 0.25 * imperfection);
+          continue;
+        }
+
+        const resolved = resolveSingleLineGlyph(ch);
+        if (!resolved) {
+          flushWord();
+          cursorX += fontSizeMm * 0.35;
+          continue;
+        }
+
+        const { glyph, extraDiacritics } = resolved;
+        const waveY =
+          (cfg.baselineWaveMm ?? 0.35) *
+          imperfection *
+          (Math.sin(i * 0.75 + lineIdx * 1.9) + (rng() - 0.5) * 0.8);
+        const scaleJit =
+          1 +
+          ((cfg.sizeJitterPct ?? 8) / 100) *
+            imperfection *
+            ((rng() - 0.5) * 1.8);
+        const angJitRad =
+          (((cfg.angleJitterDeg ?? 4.5) *
+            imperfection *
+            ((rng() - 0.5) * 1.8)) *
+            Math.PI) /
+          180;
+        const cosA = Math.cos(angJitRad);
+        const sinA = Math.sin(angJitRad);
+
+        const mapLocalPt = (
+          lx: number,
+          ly: number,
+          ptIdx: number
+        ): Point2D => {
+          const sx = lx * fontSizeMm * scaleJit;
+          const sy = ly * fontSizeMm * scaleJit;
+          const slX = sx - sy * tanSlant;
+          const slY = sy;
+          const rx = slX * cosA - slY * sinA;
+          const ry = slX * sinA + slY * cosA;
+          const worldPt = applyHumanVibrationToPoint(
+            { x: cursorX + rx, y: baselineYMm + waveY + ry },
+            charCount,
+            ptIdx,
+            cfg
+          );
+          if (worldPt.x + padX > gMaxX) gMaxX = worldPt.x + padX;
+          if (worldPt.y + padY > gMaxY) gMaxY = worldPt.y + padY;
+          return worldPt;
+        };
+
+        const canChainToPrev =
+          cfg.connectCursiveLetters &&
+          prevConnectedRight &&
+          glyph.connectsLeft &&
+          glyph.strokes.length === 1;
+
+        if (!canChainToPrev) {
+          flushWord();
+        }
+
+        for (let sIdx = 0; sIdx < glyph.strokes.length; sIdx++) {
+          const rawStroke = glyph.strokes[sIdx];
+          const sampled = sampleSmoothSpline(rawStroke, 5);
+          const mappedPts = sampled.map((p, idx) =>
+            mapLocalPt(p.x, p.y, idx + sIdx * 20)
+          );
+
+          if (sIdx === 0 && canChainToPrev && activeWordStroke.length > 0) {
+            // Smoothly join directly onto the ongoing single-stroke word WITHOUT lifting the pen!
+            activeWordStroke.push(...mappedPts);
+          } else {
+            if (activeWordStroke.length >= 2) {
+              singlePolys.push({
+                points: activeWordStroke,
+                closed: false,
+                kind: 'contour',
+              });
+            }
+            activeWordStroke = mappedPts;
+          }
+        }
+
+        prevConnectedRight = Boolean(glyph.connectsRight);
+
+        // Queue secondary marks (i/j dot, t bar, Portuguese accents & cedilla)
+        const allMarks = [...(glyph.accents || []), ...extraDiacritics];
+        for (const mStroke of allMarks) {
+          const sampledMark = sampleSmoothSpline(mStroke, 4);
+          const mappedMark = sampledMark.map((p, idx) =>
+            mapLocalPt(p.x, p.y, idx + 80)
+          );
+          if (mappedMark.length >= 2) {
+            pendingMarks.push({
+              points: mappedMark,
+              closed: false,
+              kind: 'contour',
+            });
+          }
+        }
+
+        const advanceMm =
+          glyph.w * fontSizeMm * scaleJit +
+          (cfg.connectCursiveLetters && glyph.connectsRight
+            ? cfg.letterSpacingMm * 0.4
+            : cfg.letterSpacingMm + fontSizeMm * 0.06);
+        cursorX += Math.max(fontSizeMm * 0.18, advanceMm);
+      }
+
+      flushWord();
+
+      if (cfg.notebookRuledLines) {
+        const ruleY = baselineYMm + fontSizeMm * 0.16;
+        singlePolys.push({
+          points: [
+            { x: padX * 0.6, y: ruleY },
+            { x: Math.max(gMaxX, cursorX + padX * 0.5), y: ruleY },
+          ],
+          closed: false,
+          kind: 'hatch',
+        });
+      }
+    }
+
+    if (cfg.underlineFlourish) {
+      const flourishY = gMaxY + fontSizeMm * 0.18;
+      const wSpan = Math.max(18, gMaxX - padX * 2);
+      const fPts: Point2D[] = [];
+      for (let i = 0; i <= 48; i++) {
+        const t = i / 48;
+        const x = padX + t * wSpan;
+        const arch =
+          -Math.sin(t * Math.PI) * (fontSizeMm * 0.22) +
+          Math.sin(t * Math.PI * 3) * (fontSizeMm * 0.06);
+        fPts.push(
+          applyHumanVibrationToPoint({ x, y: flourishY + arch }, 999, i, cfg)
+        );
+      }
+      singlePolys.push({ points: fPts, closed: false, kind: 'contour' });
+      gMaxY = flourishY + fontSizeMm * 0.35;
+    }
+
+    const finalW = Number(Math.max(20, gMaxX + padX).toFixed(1));
+    const finalH = Number(Math.max(12, gMaxY + padY * 0.5).toFixed(1));
+    singlePolys.push(...buildFramePolylines(finalW, finalH, cfg.frameStyle));
+
+    return {
+      polylines: singlePolys,
+      computedWidthMm: finalW,
+      computedHeightMm: finalH,
+    };
+  }
+
+  // Choose OpenType font for filled/outline styles
+  let font = fonts.cursiveFont;
+  if (cfg.fontStyle === 'human_casual_hand') {
+    font = fonts.handFont;
+  } else if (cfg.fontStyle === 'architect_clean') {
+    font = fonts.cleanFont;
+  } else if (cfg.fontStyle === 'calligraphy_bold') {
+    font = fonts.boldFont;
+  }
+
+  const refCap = font.tables.os2?.sCapHeight || font.ascender || 1400;
+  const unitScale = fontSizeMm / Math.max(100, refCap);
+  const tolUnits = Math.max(1.5, 0.035 / unitScale);
 
   // In connected cursive mode, tighten tracking slightly so adjacent lowercase letters naturally touch and join!
-  const isCursiveStyle =
-    cfg.fontStyle === 'cursive_connected_hello' ||
-    cfg.fontStyle === 'school_script';
+  const isCursiveStyle = cfg.fontStyle === 'cursive_connected_hello';
   const effectiveTrackingMm =
     cfg.letterSpacingMm +
     (isCursiveStyle && cfg.connectCursiveLetters ? -fontSizeMm * 0.045 : 0);
 
   const polylines: Polyline[] = [];
-  const lineGapMm = fontSizeMm * Math.max(1.0, cfg.lineSpacingMult || 1.45);
-  const padX = 3.5;
-  const padY = 4.0;
 
   let globalMaxX = 20;
   let globalMaxY = 12;

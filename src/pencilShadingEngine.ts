@@ -279,46 +279,45 @@ export function buildRealisticPencilSketchPolylines(
   );
   polylines.push(...edgePolys);
 
-  // 2. Multi-Layer Tonal Graphite Shading
-  // User's threshold (20..240, default 145) shifts overall darkness sensitivity
+  // 2. Multi-Layer Tonal Graphite Shading (6 progressive artistic pencil layers preserving bright petal highlights!)
   const bias = (145 - (imgCfg.threshold || 145)) / 300;
-  const baseSpacing = Math.max(0.28, imgCfg.lineSpacingMm || 0.65);
+  const baseSpacing = Math.max(0.24, (imgCfg.lineSpacingMm || 0.65) * 0.85);
   const numLayers = Math.max(2, Math.min(5, imgCfg.shadingLayersCount ?? 4));
 
   const layerSpecs = [
-    // Layer 1: Lightest petal shading (soft graphite 28° pass)
+    // Layer 1: Softest mid-light petal veil (keeps bright highlights white!)
     {
-      angle: 28,
-      spacing: baseSpacing * 1.45,
-      minDark: Math.max(0.10, 0.17 + bias),
-      tone: 0.30,
+      angle: 32,
+      spacing: baseSpacing * 1.55,
+      minDark: Math.max(0.14, 0.22 + bias),
+      tone: 0.26,
     },
-    // Layer 2: Mid-tone petal volume (-34° cross pass)
+    // Layer 2: Sculpted petal volume (-30° gentle cross-hatch)
     {
-      angle: -34,
-      spacing: baseSpacing * 1.15,
-      minDark: Math.max(0.22, 0.34 + bias),
-      tone: 0.52,
+      angle: -30,
+      spacing: baseSpacing * 1.22,
+      minDark: Math.max(0.26, 0.36 + bias),
+      tone: 0.46,
     },
-    // Layer 3: Deep petal folds & leaf shadows (74° pass)
+    // Layer 3: Inner petal folds & leaf depth (68° pass)
     {
-      angle: 74,
-      spacing: baseSpacing * 0.92,
-      minDark: Math.max(0.38, 0.52 + bias),
-      tone: 0.74,
+      angle: 68,
+      spacing: baseSpacing * 0.96,
+      minDark: Math.max(0.40, 0.50 + bias),
+      tone: 0.68,
     },
-    // Layer 4: Core shadows under petals (-78° dense pass)
+    // Layer 4: Deep shadows beneath petals (-65° dense pass)
     {
-      angle: -78,
-      spacing: baseSpacing * 0.75,
-      minDark: Math.max(0.55, 0.68 + bias),
-      tone: 0.90,
+      angle: -65,
+      spacing: baseSpacing * 0.78,
+      minDark: Math.max(0.56, 0.64 + bias),
+      tone: 0.86,
     },
-    // Layer 5: Darkest rose center & stem crevices (5° ultra-dense pass)
+    // Layer 5: Darkest rose core & crevices (12° + 90° graphite velvet pass)
     {
-      angle: 5,
+      angle: 12,
       spacing: baseSpacing * 0.62,
-      minDark: Math.max(0.70, 0.80 + bias),
+      minDark: Math.max(0.70, 0.78 + bias),
       tone: 1.0,
     },
   ];
