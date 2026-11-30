@@ -494,8 +494,13 @@ export function buildContourFlowShadingPolylines(
 }
 
 /**
- * Generates Continuous Organic Pencil Scribble Shading (`organic_scribble`)
- * where the pen/pencil draws continuous looping graphite shading whose loop density and radius match petal darkness!
+ * Generates 100% Continuous Single-Line Organic Pencil Scribble Shading (`organic_scribble`)
+ * WITHOUT lifting the pen at edges or between rows!
+ * Key artistic improvements:
+ * 1) Never lifts the pen at the borders: curves smoothly into the next row inside the active object's bounding span!
+ * 2) In light/highlight areas between petals, collapses the loop amplitude to a delicate micro-line with lightest Z-pressure (`toneDarkness = 0.08`) instead of lifting.
+ * 3) Uses 35°-tilted hand-angled elliptical graphite loops whose density, frequency, and Z-pressure respond smoothly to local shadow darkness!
+ * 4) Preserves clean outer margins so the pen only traverses the actual drawing area (rose/portrait/object), never wasting time on blank white paper corners.
  */
 export function buildOrganicScribbleShadingPolylines(
   rawGray: Float32Array,
@@ -504,7 +509,7 @@ export function buildOrganicScribbleShadingPolylines(
   widthMm: number,
   heightMm: number,
   imgCfg: ImageItemConfig,
-  extractEdgeContoursFn: (
+  _extractEdgeContoursFn: (
     edgeGrid: Float32Array,
     edgeThresh: number
   ) => Polyline[]
@@ -516,104 +521,159 @@ export function buildOrganicScribbleShadingPolylines(
     imgCfg.autoRemoveBackground ?? true
   );
 
-  const polylines: Polyline[] = [];
-
-  // 1. Subtle structural outlines
-  const edgeField = new Float32Array(gridW * gridH);
-  edgeField.fill(255);
-  for (let y = 1; y < gridH - 1; y++) {
-    for (let x = 1; x < gridW - 1; x++) {
-      const gx =
-        normGray[y * gridW + (x + 1)] - normGray[y * gridW + (x - 1)];
-      const gy =
-        normGray[(y + 1) * gridW + x] - normGray[(y - 1) * gridW + x];
-      edgeField[y * gridW + x] = Math.max(
-        0,
-        255 - Math.hypot(gx, gy) * 0.85
-      );
-    }
-  }
-  polylines.push(
-    ...extractEdgeContoursFn(
-      edgeField,
-      255 - (imgCfg.edgeSensitivity ?? 48)
-    ).map((p) => ({
-      ...p,
-      toneDarkness: 0.88,
-      points: p.points.map((pt) => ({ ...pt, toneDarkness: 0.88 })),
-    }))
-  );
-
-  // 2. Boustrophedon continuous scribble bands
-  const baseSpacing = Math.max(0.45, (imgCfg.lineSpacingMm || 0.65) * 1.6);
-  const numRows = Math.max(8, Math.floor(heightMm / baseSpacing));
+  const baseSpacing = Math.max(0.42, (imgCfg.lineSpacingMm || 0.65) * 1.45);
+  const numRows = Math.max(10, Math.floor(heightMm / baseSpacing));
   const bias = (145 - (imgCfg.threshold || 145)) / 300;
-  const minDark = Math.max(0.11, 0.18 + bias);
+  const minDark = Math.max(0.09, 0.16 + bias);
+
+  // Pre-scan each row to find the exact active horizontal span [xStart, xEnd] where the drawing exists
+  // so the continuous pen hugs the object's silhouette at the borders instead of going to empty paper edges!
+  const rowSpans: Array<{ r: number; yCenter: number; xMin: number; xMax: number }> = [];
+  const scanCols = Math.max(60, Math.round(widthMm * 2.5));
 
   for (let r = 0; r < numRows; r++) {
     const yCenter = (r + 0.5) * baseSpacing;
     if (yCenter >= heightMm) break;
 
-    let currPts: Point2D[] = [];
-    let sumTone = 0;
-    const totalSamples = Math.round(widthMm * 14);
-    let phase = r * 1.7;
+    let xMin = Infinity;
+    let xMax = -Infinity;
+    for (let c = 0; c <= scanCols; c++) {
+      const x = (c / scanCols) * widthMm;
+      const d = sampleDarknessAtMm(
+        normGray,
+        gridW,
+        gridH,
+        x,
+        yCenter,
+        widthMm,
+        heightMm,
+        imgCfg.invert
+      );
+      if (d >= minDark) {
+        if (x < xMin) xMin = x;
+        if (x > xMax) xMax = x;
+      }
+    }
+    if (isFinite(xMin) && xMax > xMin + 0.5) {
+      rowSpans.push({ r, yCenter, xMin, xMax });
+    }
+  }
 
+  if (rowSpans.length === 0) return [];
+
+  // Build ONE SINGLE CONTINUOUS POLYLINE from top to bottom without EVER lifting the pen!
+  const continuousPts: Point2D[] = [];
+  const handTiltRad = (35 * Math.PI) / 180;
+  const cosTilt = Math.cos(handTiltRad);
+  const sinTilt = Math.sin(handTiltRad);
+  let phase = 0;
+  let lastPt: Point2D | null = null;
+
+  for (let idx = 0; idx < rowSpans.length; idx++) {
+    const row = rowSpans[idx];
+    const goingRight = idx % 2 === 0;
+    const xStart = goingRight ? row.xMin : row.xMax;
+    const xEnd = goingRight ? row.xMax : row.xMin;
+    const spanLen = Math.max(0.5, Math.abs(xEnd - xStart));
+
+    // Smooth curved turnaround from previous row's end to this row's start WITHOUT lifting the pen!
+    if (lastPt) {
+      const turnSteps = 6;
+      const midX = (lastPt.x + xStart) * 0.5;
+      const midY = (lastPt.y + row.yCenter) * 0.5;
+      // Gentle outward arc at the border
+      const arcOut = (goingRight ? -1 : 1) * Math.min(1.2, baseSpacing * 0.45);
+      for (let tIdx = 1; tIdx <= turnSteps; tIdx++) {
+        const t = tIdx / turnSteps;
+        const u = 1 - t;
+        const tx =
+          u * u * lastPt.x + 2 * u * t * (midX + arcOut) + t * t * xStart;
+        const ty = u * u * lastPt.y + 2 * u * t * midY + t * t * row.yCenter;
+        const td = sampleDarknessAtMm(
+          normGray,
+          gridW,
+          gridH,
+          tx,
+          ty,
+          widthMm,
+          heightMm,
+          imgCfg.invert
+        );
+        continuousPts.push({
+          x: Math.max(0, Math.min(widthMm, tx)),
+          y: Math.max(0, Math.min(heightMm, ty)),
+          toneDarkness: Math.max(0.08, td),
+        });
+      }
+    }
+
+    const totalSamples = Math.max(12, Math.round(spanLen * 11));
     for (let s = 0; s <= totalSamples; s++) {
-      const u = r % 2 === 0 ? s / totalSamples : 1 - s / totalSamples;
-      const xBase = u * widthMm;
+      const u = s / totalSamples;
+      const xBase = xStart + (xEnd - xStart) * u;
       const darkness = sampleDarknessAtMm(
         normGray,
         gridW,
         gridH,
         xBase,
-        yCenter,
+        row.yCenter,
         widthMm,
         heightMm,
         imgCfg.invert
       );
 
       if (darkness < minDark) {
-        if (currPts.length >= 3) {
-          polylines.push({
-            points: currPts,
-            closed: false,
-            kind: 'hatch',
-            toneDarkness: sumTone / currPts.length,
-          });
-        }
-        currPts = [];
-        sumTone = 0;
+        // Light/highlight bridge inside the drawing: keep pen down with ultra-light Z pressure (0.08) and minimal straight glide
+        phase += 0.15;
+        const pt: Point2D = {
+          x: Math.max(0, Math.min(widthMm, xBase)),
+          y: Math.max(
+            0,
+            Math.min(heightMm, row.yCenter + Math.sin(phase) * 0.04)
+          ),
+          toneDarkness: 0.08,
+        };
+        continuousPts.push(pt);
+        lastPt = pt;
         continue;
       }
 
-      // Higher darkness -> higher frequency & amplitude circular pencil scribble
-      phase += 0.35 + darkness * 1.35;
-      const rx = baseSpacing * (0.22 + darkness * 0.45);
-      const ry = baseSpacing * (0.25 + darkness * 0.58);
-      const px = Math.max(0, Math.min(widthMm, xBase + Math.cos(phase) * rx));
-      const py = Math.max(
-        0,
-        Math.min(heightMm, yCenter + Math.sin(phase * 1.13) * ry)
+      // Rich organic shading: hand-tilted elliptical graphite loops whose density & size scale with shadow depth
+      const effDark = Math.pow(
+        Math.min(1, (darkness - minDark) / Math.max(0.15, 1 - minDark)),
+        0.85
       );
+      phase += 0.42 + effDark * 1.48;
+      const localRx = baseSpacing * (0.16 + effDark * 0.48);
+      const localRy = baseSpacing * (0.22 + effDark * 0.62);
+      const ex = Math.cos(phase) * localRx;
+      const ey = Math.sin(phase * 1.07) * localRy;
 
-      currPts.push({
+      // Rotate loop by 35° to mimic natural human hand pencil angle
+      const rx = ex * cosTilt - ey * sinTilt;
+      const ry = ex * sinTilt + ey * cosTilt;
+
+      const px = Math.max(0, Math.min(widthMm, xBase + rx));
+      const py = Math.max(0, Math.min(heightMm, row.yCenter + ry));
+
+      const pt: Point2D = {
         x: px,
         y: py,
-        toneDarkness: darkness,
-      });
-      sumTone += darkness;
-    }
-
-    if (currPts.length >= 3) {
-      polylines.push({
-        points: currPts,
-        closed: false,
-        kind: 'hatch',
-        toneDarkness: sumTone / currPts.length,
-      });
+        toneDarkness: Math.max(0.18, darkness),
+      };
+      continuousPts.push(pt);
+      lastPt = pt;
     }
   }
 
-  return polylines;
+  if (continuousPts.length < 2) return [];
+
+  return [
+    {
+      points: continuousPts,
+      closed: false,
+      kind: 'contour',
+      toneDarkness: 0.72,
+    },
+  ];
 }
