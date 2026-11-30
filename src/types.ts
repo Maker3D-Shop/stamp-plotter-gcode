@@ -2,6 +2,7 @@ export interface Point2D {
   x: number;
   y: number;
   zOffset?: number;
+  toneDarkness?: number;
 }
 
 export interface Polyline {
@@ -9,6 +10,7 @@ export interface Polyline {
   closed: boolean;
   kind: 'contour' | 'hatch' | 'molecule';
   group?: string;
+  toneDarkness?: number;
 }
 
 export type StampItemKind = 'stamp' | 'mandala' | 'image' | 'handwriting';
@@ -33,6 +35,9 @@ export interface MandalaConfig {
 }
 
 export type ImageTraceMode =
+  | 'pencil_realistic'
+  | 'contour_flow_shading'
+  | 'organic_scribble'
   | 'silhouette_only'
   | 'smart_edges'
   | 'multi_tone'
@@ -44,6 +49,7 @@ export type ImageTraceMode =
 
 export type ImagePresetSilhouetteId =
   | 'none'
+  | 'realistic_rose'
   | 'airplane_jet'
   | 'butterfly'
   | 'heart_ribbon'
@@ -63,6 +69,9 @@ export interface ImageItemConfig {
   contrast?: number;
   blurRadius?: number;
   minAreaFilter?: number;
+  autoRemoveBackground?: boolean;
+  shadingLayersCount?: number;
+  pencilZPressureEnabled?: boolean;
   invert: boolean;
   lineSpacingMm: number;
   smoothing: number;
@@ -187,6 +196,7 @@ export interface GCodeSegment {
   to: Point2D;
   lengthMm: number;
   strokeIndex: number;
+  toneDarkness?: number;
 }
 
 export interface GCodeResult {

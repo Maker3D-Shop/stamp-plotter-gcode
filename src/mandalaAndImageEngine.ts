@@ -6,6 +6,11 @@ import {
   Point2D,
   Polyline,
 } from './types';
+import {
+  buildContourFlowShadingPolylines,
+  buildOrganicScribbleShadingPolylines,
+  buildRealisticPencilSketchPolylines,
+} from './pencilShadingEngine';
 
 export const MANDALA_PRESETS: Array<{
   id: MandalaPresetId;
@@ -1278,7 +1283,50 @@ export async function vectorizeImageToPolylines(
   );
   const minPts = Math.max(3, imgConfig.minAreaFilter ?? 6);
 
-  if (imgConfig.traceMode === 'silhouette_only') {
+  const extractEdgeFn = (edgeGrid: Float32Array, edgeThresh: number) =>
+    traceMarchingSquaresContours(
+      edgeGrid,
+      gridW,
+      gridH,
+      edgeThresh,
+      false,
+      widthMm,
+      heightMm,
+      imgConfig.smoothing,
+      minPts
+    );
+
+  if (imgConfig.traceMode === 'pencil_realistic') {
+    return buildRealisticPencilSketchPolylines(
+      gray,
+      gridW,
+      gridH,
+      widthMm,
+      heightMm,
+      imgConfig,
+      extractEdgeFn
+    );
+  } else if (imgConfig.traceMode === 'contour_flow_shading') {
+    return buildContourFlowShadingPolylines(
+      gray,
+      gridW,
+      gridH,
+      widthMm,
+      heightMm,
+      imgConfig,
+      extractEdgeFn
+    );
+  } else if (imgConfig.traceMode === 'organic_scribble') {
+    return buildOrganicScribbleShadingPolylines(
+      gray,
+      gridW,
+      gridH,
+      widthMm,
+      heightMm,
+      imgConfig,
+      extractEdgeFn
+    );
+  } else if (imgConfig.traceMode === 'silhouette_only') {
     const allContours = traceMarchingSquaresContours(
       gray,
       gridW,

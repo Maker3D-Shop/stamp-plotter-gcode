@@ -471,10 +471,18 @@ export function App() {
       fileName: file.name,
       isSvg,
       rawSvgText,
-      traceMode: 'contours',
+      traceMode: isSvg ? 'contours' : 'pencil_realistic',
       threshold: 145,
+      edgeSensitivity: 44,
+      brightness: 0,
+      contrast: 15,
+      blurRadius: 0,
+      minAreaFilter: 4,
+      autoRemoveBackground: true,
+      shadingLayersCount: 4,
+      pencilZPressureEnabled: true,
       invert: false,
-      lineSpacingMm: 0.7,
+      lineSpacingMm: 0.65,
       smoothing: 1,
       cachedLocalPolylines: [],
     };
@@ -566,6 +574,79 @@ export function App() {
     };
     setStamps((prev) => [...prev, mandalaItem]);
     setSelectedStampId(newId);
+  };
+
+  // Load the user's Realistic Pencil Rose photo (`./rosa_realista.jpg`) with Multi-Layer Graphite Pencil Shading
+  const handleLoadRealisticRoseSample = async (replaceCurrent = false) => {
+    const sizeW = 90;
+    const sizeH = 85;
+    const imgCfg: ImageItemConfig = {
+      dataUrl: './rosa_realista.jpg',
+      fileName: 'rosa_realista_lapis.jpg',
+      isSvg: false,
+      traceMode: 'pencil_realistic',
+      threshold: 148,
+      edgeSensitivity: 44,
+      brightness: 0,
+      contrast: 18,
+      blurRadius: 0,
+      minAreaFilter: 4,
+      autoRemoveBackground: true,
+      shadingLayersCount: 4,
+      pencilZPressureEnabled: true,
+      invert: false,
+      lineSpacingMm: 0.65,
+      smoothing: 1,
+      previewMode: 'color_plus_vectors',
+      presetShapeId: 'realistic_rose',
+      cachedLocalPolylines: [],
+    };
+    setIsVectorizingImage(true);
+    try {
+      imgCfg.cachedLocalPolylines = await vectorizeImageToPolylines(
+        imgCfg,
+        sizeW,
+        sizeH
+      );
+    } finally {
+      setIsVectorizingImage(false);
+    }
+
+    if (replaceCurrent && selectedStamp) {
+      updateSelectedStamp({
+        kind: 'image',
+        label: 'Rosa Realista a Lápis (Sombreada)',
+        widthMm: sizeW,
+        heightMm: sizeH,
+        imageConfig: imgCfg,
+      });
+    } else {
+      const newId = String(Date.now());
+      const centerX = Number(
+        Math.max(10, (config.bedWidthMm - sizeW) / 2).toFixed(1)
+      );
+      const centerY = Number(
+        Math.max(10, (config.bedHeightMm - sizeH) / 2).toFixed(1)
+      );
+      const newItem: StampInstance = {
+        id: newId,
+        kind: 'image',
+        label: 'Rosa Realista a Lápis (Sombreada)',
+        xMm: centerX,
+        yMm: centerY,
+        widthMm: sizeW,
+        heightMm: sizeH,
+        rotationDeg: 0,
+        dezenaDia: '0',
+        unidadeDia: '7',
+        mes: 'OUT.',
+        ano: '2026',
+        enabled: true,
+        imageConfig: imgCfg,
+      };
+      setStamps((prev) => [...prev, newItem]);
+      setSelectedStampId(newId);
+    }
   };
 
   // Load a built-in ready-to-plot Vector Silhouette (Airplane, Butterfly, Heart, Crown, Compass, Flask)
@@ -944,12 +1025,12 @@ export function App() {
                         type="button"
                         onClick={() => {
                           if (!selectedStamp.imageConfig) {
-                            handleLoadBuiltinSilhouette('airplane_jet', true);
+                            handleLoadRealisticRoseSample(true);
                           } else {
                             updateSelectedStamp({
                               kind: 'image',
-                              widthMm: selectedStamp.widthMm || 70,
-                              heightMm: selectedStamp.heightMm || 70,
+                              widthMm: selectedStamp.widthMm || 85,
+                              heightMm: selectedStamp.heightMm || 85,
                             });
                           }
                         }}
@@ -960,7 +1041,7 @@ export function App() {
                         }`}
                       >
                         <ImageIcon className="w-3.5 h-3.5" />
-                        Imagem / Silhueta
+                        Desenho / Imagem
                       </button>
 
                       <button
@@ -1362,12 +1443,26 @@ export function App() {
                           </button>
                         </div>
 
-                        {/* Quick Built-in Silhouettes Bar (Airplane, Butterfly, Heart, Crown, Compass, Flask) */}
-                        <div className="space-y-1">
+                        {/* Quick Built-in Realistic Rose + Silhouettes Bar */}
+                        <div className="space-y-1.5">
                           <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block">
-                            Silhuetas Prontas em 1 Clique (ou envie qualquer foto sua):
+                            Desenho Realista Sombreado a Lápis & Silhuetas Prontas em 1 Clique:
                           </span>
                           <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleLoadRealisticRoseSample(true)}
+                              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition shadow ${
+                                selectedStamp.imageConfig?.presetShapeId ===
+                                'realistic_rose'
+                                  ? 'bg-rose-500/30 border-rose-400 text-rose-200'
+                                  : 'bg-rose-950/50 border-rose-500/40 text-rose-300 hover:bg-rose-900/50'
+                              }`}
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              🌹 Sua Rosa Realista a Lápis (Sombreada)
+                            </button>
+
                             {BUILTIN_SILHOUETTE_SVGS.map((sh) => (
                               <button
                                 key={sh.id}
@@ -1391,13 +1486,13 @@ export function App() {
 
                         {selectedStamp.imageConfig ? (
                           <>
-                            {/* Side-by-Side Color Original + Extracted Vector Overlay Preview */}
+                            {/* Side-by-Side Color Original + Extracted Vector Overlay Preview (with realistic graphite tone opacity!) */}
                             <div className="grid grid-cols-2 gap-2.5 bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
                               <div className="space-y-1">
                                 <span className="text-[10px] font-semibold text-slate-400 block">
-                                  1. Imagem Original (Colorida):
+                                  1. Imagem Original (Referência):
                                 </span>
-                                <div className="h-28 bg-slate-950 rounded-lg border border-slate-800 flex items-center justify-center p-1.5 overflow-hidden">
+                                <div className="h-32 bg-slate-950 rounded-lg border border-slate-800 flex items-center justify-center p-1.5 overflow-hidden">
                                   <img
                                     src={selectedStamp.imageConfig.dataUrl}
                                     alt={selectedStamp.imageConfig.fileName}
@@ -1408,9 +1503,9 @@ export function App() {
 
                               <div className="space-y-1">
                                 <span className="text-[10px] font-semibold text-emerald-400 block">
-                                  2. Prévia Real dos Traços ({selectedStamp.imageConfig.cachedLocalPolylines?.length || 0} linhas):
+                                  2. Prévia do Sombreamento ({selectedStamp.imageConfig.cachedLocalPolylines?.length || 0} traços):
                                 </span>
-                                <div className="h-28 bg-slate-950 rounded-lg border border-emerald-500/30 flex items-center justify-center p-1.5 overflow-hidden">
+                                <div className="h-32 bg-slate-950 rounded-lg border border-emerald-500/30 flex items-center justify-center p-1.5 overflow-hidden">
                                   <svg
                                     viewBox={`0 0 ${selectedStamp.widthMm || 70} ${selectedStamp.heightMm || 70}`}
                                     className="w-full h-full"
@@ -1426,13 +1521,21 @@ export function App() {
                                             `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`
                                         )
                                         .join('');
+                                      const tone = poly.toneDarkness ?? 0.85;
+                                      const op = Math.max(
+                                        0.24,
+                                        Math.min(1, tone)
+                                      );
                                       return (
                                         <path
                                           key={pIdx}
                                           d={d}
                                           fill="none"
-                                          stroke="#34d399"
-                                          strokeWidth={0.55}
+                                          stroke="#e2e8f0"
+                                          strokeOpacity={op}
+                                          strokeWidth={
+                                            0.22 + tone * 0.25
+                                          }
                                           strokeLinecap="round"
                                           strokeLinejoin="round"
                                         />
@@ -1446,7 +1549,7 @@ export function App() {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                               <div className="sm:col-span-2">
                                 <label className="block text-[11px] text-slate-400 mb-1">
-                                  Modo de Impressão / Vetorização da Imagem
+                                  Técnica de Desenho / Sombreamento da Imagem
                                 </label>
                                 <select
                                   value={selectedStamp.imageConfig.traceMode}
@@ -1465,29 +1568,38 @@ export function App() {
                                   }}
                                   className="w-full bg-slate-900 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-xs text-white font-medium"
                                 >
+                                  <option value="pencil_realistic">
+                                    ★ 1. Esboço Realista a Lápis Multi-Camadas (Ideal p/ Rosa Sombreada & Desenhos Realistas!)
+                                  </option>
+                                  <option value="contour_flow_shading">
+                                    ★ 2. Sombreamento Seguindo o Fluxo das Pétalas (Curvas 3D Direcionais)
+                                  </option>
+                                  <option value="organic_scribble">
+                                    ★ 3. Esfumado Orgânico em Loops de Grafite (Scribble Artístico Contínuo)
+                                  </option>
                                   <option value="silhouette_only">
-                                    ★ 1. Apenas Silhueta Externa (Ex.: Avião, Recorte Limpo sem detalhes internos)
+                                    ★ 4. Apenas Silhueta Externa (Ex.: Avião, Recorte Limpo sem detalhes internos)
                                   </option>
                                   <option value="smart_edges">
-                                    ★ 2. Bordas Inteligentes p/ Fotos Coloridas (Detector Sobel — Não depende de P&B!)
+                                    ★ 5. Bordas Inteligentes p/ Fotos Coloridas (Detector Sobel)
                                   </option>
                                   <option value="multi_tone">
-                                    ★ 3. Multi-Tons Fotográfico (3 Camadas de Sombra + Meio-Tom + Luz)
+                                    6. Multi-Tons Fotográfico (3 Camadas de Isolinhas)
                                   </option>
                                   <option value="contours">
-                                    4. Contornos Completos (Internos + Externos p/ Mandalas e Logos)
+                                    7. Contornos Completos (Internos + Externos p/ Mandalas e Logos)
                                   </option>
                                   <option value="contours_and_fill">
-                                    5. Contornos + Preenchimento Sólido
+                                    8. Contornos + Preenchimento Sólido
                                   </option>
                                   <option value="cross_hatch">
-                                    6. Hachura Cruzada Artística (Cross-Hatch X/Y)
+                                    9. Hachura Cruzada X/Y
                                   </option>
                                   <option value="halftone_hatch">
-                                    7. Ondas Artísticas (Halftone p/ Retratos)
+                                    10. Ondas Artísticas (Halftone)
                                   </option>
                                   <option value="spiral_engraving">
-                                    8. Gravura em Espiral Contínua
+                                    11. Gravura em Espiral Contínua
                                   </option>
                                 </select>
                               </div>
@@ -1655,22 +1767,65 @@ export function App() {
                               <div>
                                 <div className="flex justify-between text-[11px] mb-1">
                                   <span className="text-slate-400">
-                                    Suavização / Limpeza de Ruído:
+                                    Camadas de Sombra (Grafite):
                                   </span>
                                   <span className="font-mono font-bold text-emerald-400">
-                                    Nível {selectedStamp.imageConfig.smoothing}
+                                    {selectedStamp.imageConfig
+                                      .shadingLayersCount ?? 4}{' '}
+                                    camadas
                                   </span>
                                 </div>
                                 <input
                                   type="range"
-                                  min={0}
-                                  max={3}
+                                  min={2}
+                                  max={5}
                                   step={1}
-                                  value={selectedStamp.imageConfig.smoothing}
+                                  value={
+                                    selectedStamp.imageConfig
+                                      .shadingLayersCount ?? 4
+                                  }
                                   onChange={(e) => {
                                     const nextCfg: ImageItemConfig = {
                                       ...selectedStamp.imageConfig!,
-                                      smoothing: Number(e.target.value),
+                                      shadingLayersCount: Number(
+                                        e.target.value
+                                      ),
+                                    };
+                                    handleRevectorizeImageStamp(
+                                      selectedStamp.id,
+                                      nextCfg,
+                                      selectedStamp.widthMm || 70,
+                                      selectedStamp.heightMm || 70
+                                    );
+                                  }}
+                                  className="w-full accent-emerald-500 cursor-pointer"
+                                />
+                              </div>
+
+                              <div>
+                                <div className="flex justify-between text-[11px] mb-1">
+                                  <span className="text-slate-400">
+                                    Densidade / Passo do Lápis (mm):
+                                  </span>
+                                  <span className="font-mono font-bold text-emerald-400">
+                                    {selectedStamp.imageConfig.lineSpacingMm.toFixed(
+                                      2
+                                    )}{' '}
+                                    mm
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0.35}
+                                  max={1.6}
+                                  step={0.05}
+                                  value={
+                                    selectedStamp.imageConfig.lineSpacingMm
+                                  }
+                                  onChange={(e) => {
+                                    const nextCfg: ImageItemConfig = {
+                                      ...selectedStamp.imageConfig!,
+                                      lineSpacingMm: Number(e.target.value),
                                     };
                                     handleRevectorizeImageStamp(
                                       selectedStamp.id,
@@ -1684,7 +1839,33 @@ export function App() {
                               </div>
                             </div>
 
-                            <div className="flex items-center justify-between pt-1 text-xs text-slate-300">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-300">
+                              <label className="flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={
+                                    selectedStamp.imageConfig
+                                      .autoRemoveBackground ?? true
+                                  }
+                                  onChange={(e) => {
+                                    const nextCfg: ImageItemConfig = {
+                                      ...selectedStamp.imageConfig!,
+                                      autoRemoveBackground: e.target.checked,
+                                    };
+                                    handleRevectorizeImageStamp(
+                                      selectedStamp.id,
+                                      nextCfg,
+                                      selectedStamp.widthMm || 70,
+                                      selectedStamp.heightMm || 70
+                                    );
+                                  }}
+                                  className="accent-emerald-500"
+                                />
+                                <span>
+                                  Limpar Fundo Cinza do Papel Automaticamente
+                                </span>
+                              </label>
+
                               <label className="flex items-center gap-1.5 cursor-pointer">
                                 <input
                                   type="checkbox"
@@ -1703,9 +1884,7 @@ export function App() {
                                   }}
                                   className="accent-emerald-500"
                                 />
-                                <span>
-                                  Inverter Claro / Escuro (Para fotos com fundo escuro)
-                                </span>
+                                <span>Inverter Claro / Escuro</span>
                               </label>
                             </div>
                           </>
@@ -2394,6 +2573,16 @@ export function App() {
                       >
                         <Flower2 className="w-3 h-3" />
                         + Mandala
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleLoadRealisticRoseSample(false)}
+                        className="flex items-center gap-1 px-2 py-1 rounded bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-[11px] font-semibold"
+                        title="Adicionar a Rosa Realista Sombreada a Lápis na mesa"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        + Rosa Realista
                       </button>
 
                       <button

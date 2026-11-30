@@ -290,49 +290,78 @@ export const PlotterCanvas: React.FC<PlotterCanvasProps> = ({
       ctx.restore();
     }
 
-    // 2. Pen Draw G1 lines
+    // 2. Pen Draw G1 lines (with realistic 4-bucket tonal graphite shading or stamp pressure visualization)
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const tipMm = config.penTipDiameterMm || 0.25;
-    const baseLineW = Math.max(1.2, tipMm * view.pxPerMm);
+    const baseLineW = Math.max(1.1, tipMm * view.pxPerMm);
     const inkColor = config.penInkColorHex || '#38bdf8';
 
-    // Use fast single-batch path drawing when dragging or when there are > 4500 segments for 60 FPS smoothness
-    const useBatchedFastDraw =
-      dragModeRef.current === 'move_item' ||
-      limit > 4500 ||
-      !config.stampEffectEnabled ||
-      (config.stampZVariationMm ?? 0.18) <= 0.001;
+    const hasTonalSegments =
+      limit > 0 &&
+      segments.some((s) => s.type === 'G1' && s.toneDarkness !== undefined);
 
-    if (!useBatchedFastDraw) {
-      const maxVar = config.stampZVariationMm ?? 0.18;
-      for (let i = 0; i < limit; i++) {
-        const seg = segments[i];
-        if (seg.type !== 'G1') continue;
-        const zOff = computeStampPressureZOffset(seg.to.x, seg.to.y, maxVar);
-        const norm = Math.min(1, zOff / Math.max(0.01, maxVar));
-        const alpha = Math.max(0.28, 1 - norm * 0.68);
-        ctx.strokeStyle = inkColor;
-        ctx.globalAlpha = alpha;
-        ctx.lineWidth = Math.max(0.7, baseLineW * (1 - norm * 0.45));
+    if (hasTonalSegments) {
+      // Group into 4 fast tonal graphite buckets (Light, Mid-Light, Mid-Dark, Deep Shadow) -> 60 FPS even with 25,000+ rose lines!
+      const buckets = [
+        { min: 0.0, max: 0.35, alpha: 0.26, widthMult: 0.65 },
+        { min: 0.35, max: 0.6, alpha: 0.48, widthMult: 0.85 },
+        { min: 0.6, max: 0.82, alpha: 0.74, widthMult: 1.05 },
+        { min: 0.82, max: 2.0, alpha: 0.98, widthMult: 1.25 },
+      ];
+      ctx.strokeStyle = inkColor;
+      for (const b of buckets) {
+        ctx.globalAlpha = b.alpha;
+        ctx.lineWidth = Math.max(0.6, baseLineW * b.widthMult);
         ctx.beginPath();
-        ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
-        ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
+        for (let i = 0; i < limit; i++) {
+          const seg = segments[i];
+          if (seg.type !== 'G1') continue;
+          const tone = seg.toneDarkness ?? 0.85;
+          if (tone < b.min || tone >= b.max) continue;
+          ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
+          ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
+        }
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
     } else {
-      ctx.strokeStyle = inkColor;
-      ctx.lineWidth = baseLineW;
-      ctx.beginPath();
-      for (let i = 0; i < limit; i++) {
-        const seg = segments[i];
-        if (seg.type !== 'G1') continue;
-        ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
-        ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
+      const useBatchedFastDraw =
+        dragModeRef.current === 'move_item' ||
+        limit > 4500 ||
+        !config.stampEffectEnabled ||
+        (config.stampZVariationMm ?? 0.18) <= 0.001;
+
+      if (!useBatchedFastDraw) {
+        const maxVar = config.stampZVariationMm ?? 0.18;
+        for (let i = 0; i < limit; i++) {
+          const seg = segments[i];
+          if (seg.type !== 'G1') continue;
+          const zOff = computeStampPressureZOffset(seg.to.x, seg.to.y, maxVar);
+          const norm = Math.min(1, zOff / Math.max(0.01, maxVar));
+          const alpha = Math.max(0.28, 1 - norm * 0.68);
+          ctx.strokeStyle = inkColor;
+          ctx.globalAlpha = alpha;
+          ctx.lineWidth = Math.max(0.7, baseLineW * (1 - norm * 0.45));
+          ctx.beginPath();
+          ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
+          ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.strokeStyle = inkColor;
+        ctx.lineWidth = baseLineW;
+        ctx.beginPath();
+        for (let i = 0; i < limit; i++) {
+          const seg = segments[i];
+          if (seg.type !== 'G1') continue;
+          ctx.moveTo(toScreenX(seg.from.x), toScreenY(seg.from.y));
+          ctx.lineTo(toScreenX(seg.to.x), toScreenY(seg.to.y));
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
     }
     ctx.restore();
 

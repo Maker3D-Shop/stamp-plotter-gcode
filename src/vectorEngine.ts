@@ -737,7 +737,7 @@ function getLocalGeometryCacheKey(
   if (kind === 'image') {
     const ic = stamp.imageConfig;
     const polyLen = ic?.cachedLocalPolylines?.length || 0;
-    return `image|${stamp.id}|${size.w}|${size.h}|${ic?.fileName}|${ic?.traceMode}|${ic?.threshold}|${ic?.edgeSensitivity}|${ic?.brightness}|${ic?.contrast}|${ic?.blurRadius}|${ic?.invert}|${ic?.lineSpacingMm}|${ic?.smoothing}|${polyLen}`;
+    return `image|${stamp.id}|${size.w}|${size.h}|${ic?.fileName}|${ic?.traceMode}|${ic?.threshold}|${ic?.edgeSensitivity}|${ic?.brightness}|${ic?.contrast}|${ic?.blurRadius}|${ic?.autoRemoveBackground}|${ic?.shadingLayersCount}|${ic?.pencilZPressureEnabled}|${ic?.invert}|${ic?.lineSpacingMm}|${ic?.smoothing}|${polyLen}`;
   }
   if (kind === 'handwriting') {
     const hc = stamp.handwritingConfig;
@@ -879,6 +879,8 @@ export function localToPlotterPoint(
   return {
     x: stamp.xMm + config.penOffsetXMm + xRel,
     y: stamp.yMm + config.penOffsetYMm + yRel,
+    zOffset: ptLocal.zOffset,
+    toneDarkness: ptLocal.toneDarkness,
   };
 }
 
@@ -936,6 +938,7 @@ export function buildFastPreviewSegments(
             to: nextPt,
             lengthMm: dist(currPt, nextPt),
             strokeIndex,
+            toneDarkness: nextPt.toneDarkness ?? poly.toneDarkness,
           });
           currPt = nextPt;
         }
@@ -1103,14 +1106,23 @@ export function generateCompletePlotterOutput(
     penLifts++;
   };
 
-  const emitPenDown = (pt?: Point2D) => {
+  const emitPenDown = (pt?: Point2D, polyTone?: number) => {
     if (config.penMode === 'z_axis') {
-      const zWave =
-        config.stampEffectEnabled && pt
-          ? computeStampPressureZOffset(pt.x, pt.y, config.stampZVariationMm ?? 0.18)
-          : 0;
-      const targetZ = config.zPenDownMm + zWave;
-      lines.push(`G1 Z${targetZ.toFixed(3)} F${config.feedrateZMmMin}`);
+      const tone = pt?.toneDarkness ?? polyTone;
+      if (tone !== undefined) {
+        // Realistic Pencil Tonal Z-Pressure: lighter tones (tone -> 0) stay slightly higher (+0.02..+0.24mm), deep shadows (tone -> 1) press down at zPenDownMm!
+        const maxLift = Math.max(0.08, config.stampZVariationMm ?? 0.20);
+        const zToneOffset = (1 - Math.max(0.1, Math.min(1, tone))) * maxLift;
+        const targetZ = config.zPenDownMm + zToneOffset;
+        lines.push(`G1 Z${targetZ.toFixed(3)} F${config.feedrateZMmMin}`);
+      } else {
+        const zWave =
+          config.stampEffectEnabled && pt
+            ? computeStampPressureZOffset(pt.x, pt.y, config.stampZVariationMm ?? 0.18)
+            : 0;
+        const targetZ = config.zPenDownMm + zWave;
+        lines.push(`G1 Z${targetZ.toFixed(3)} F${config.feedrateZMmMin}`);
+      }
     } else {
       lines.push(config.servoCmdDown);
       if (config.dwellMs > 0) lines.push(`G4 P${(config.dwellMs / 1000).toFixed(3)}`);
@@ -1135,10 +1147,18 @@ export function generateCompletePlotterOutput(
     });
     currPt = startPt;
 
-    emitPenDown(startPt);
+    emitPenDown(startPt, poly.toneDarkness);
     for (let i = 1; i < poly.points.length; i++) {
       const nextPt = poly.points[i];
-      if (
+      const ptTone = nextPt.toneDarkness ?? poly.toneDarkness;
+      if (config.penMode === 'z_axis' && ptTone !== undefined) {
+        const maxLift = Math.max(0.08, config.stampZVariationMm ?? 0.20);
+        const zToneOffset = (1 - Math.max(0.1, Math.min(1, ptTone))) * maxLift;
+        const targetZ = config.zPenDownMm + zToneOffset;
+        lines.push(
+          `G1 X${nextPt.x.toFixed(3)} Y${nextPt.y.toFixed(3)} Z${targetZ.toFixed(3)} F${config.feedrateDrawMmMin}`
+        );
+      } else if (
         config.penMode === 'z_axis' &&
         config.stampEffectEnabled &&
         (config.stampZVariationMm ?? 0.18) > 0.001
@@ -1165,6 +1185,7 @@ export function generateCompletePlotterOutput(
         to: { ...nextPt },
         lengthMm: dDraw,
         strokeIndex,
+        toneDarkness: ptTone,
       });
       currPt = nextPt;
     }
